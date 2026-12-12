@@ -1364,6 +1364,7 @@ class DexPanel : PageBase
         cMap.SelectedIndexChanged += (s2, e2) => Fill();
 
         bar.Controls.Add(search); bar.Controls.Add(cType); bar.Controls.Add(cEv); bar.Controls.Add(cStar); bar.Controls.Add(cMap);
+        cStar.Visible = Data.ShowAi;
         list.Location = new Point(0, 102); list.Width = 700; list.Height = 540;
         list.View = View.Details; list.FullRowSelect = true;
         list.BackColor = Theme.Card; list.ForeColor = Theme.Text; list.GridLines = false;
@@ -1462,6 +1463,8 @@ class DexPanel : PageBase
 
     public void ApplyAiVisibility()
     {
+        cStar.Visible = Data.ShowAi;
+        if (!Data.ShowAi && cStar.SelectedIndex != 0) cStar.SelectedIndex = 0;
         SetupColumns();
         Fill();
     }
