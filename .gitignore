@@ -1,0 +1,22 @@
+# 构建产物
+dist/*.exe
+dist/*.zip
+dist/*.txt
+src/HUD2.cs
+data/payload_v2.json
+
+# 运行时文件
+hud.ini
+crash.txt
+*.sav
+*.gba
+*.gbc
+
+# Python
+__pycache__/
+*.pyc
+
+# 编辑器
+.vs/
+.vscode/
+*.user

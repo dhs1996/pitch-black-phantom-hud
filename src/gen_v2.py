@@ -1,0 +1,1715 @@
+# -*- coding: utf-8 -*-
+"""Emit HUD v2 C# source (tabbed UI + separate opponent window)."""
+import io, json, os
+
+D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
+P = json.load(io.open(D + r'\payload_v2.json', encoding='utf-8'))
+
+CS = r'''using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+static class Data
+{
+    public static readonly Dictionary<int, string> Names = new Dictionary<int, string> __NAMES__;
+    public static readonly Dictionary<int, int> NatMap = new Dictionary<int, int> __HMAP__;
+    public static readonly Dictionary<int, string[]> Abil = new Dictionary<int, string[]> __ABIL__;
+    public static readonly string[][] Natures = __NAT__;
+    public static readonly string[] TypeNames = { "一般", "格斗", "飞行", "毒", "地面", "岩石", "虫", "幽灵",
+        "钢", "火", "水", "草", "电", "超能", "冰", "龙", "恶" };
+    public static readonly string[] StatName = { "HP", "物攻", "物防", "速度", "特攻", "特防" };
+    public static readonly string[] StatShort = { "HP", "攻", "防", "速", "特攻", "特防" };
+
+    public static readonly string EvYieldRaw = "__EVY__";
+    public static readonly string FinalRaw = "__FINAL__";
+    public static readonly string AbilWRaw = "__ABILW__";
+    public static readonly string ItemsRaw = "__ITEM__";
+    public static readonly string DropsRaw = "__DROPS__";
+    public static readonly string TypesRaw = "__TYPES__";
+    public static readonly string ChartRaw = "__CHART__";
+    public static readonly string MovesRaw = "__MOVES__";
+    public static readonly string DexRaw = "__DEX__";
+    public static readonly string MapsRaw = "__MAPS__";
+    public static readonly string BsRaw = "__BS__";
+    public static readonly string StarsRaw = "__STARS__";
+
+    public static readonly Dictionary<int, string> EvYield = KV(EvYieldRaw);
+    public static readonly Dictionary<int, string> Items = KV(ItemsRaw);
+    public static readonly Dictionary<int, string> Drops = KV(DropsRaw);
+    public static readonly Dictionary<int, string> Types = KV(TypesRaw);
+    public static readonly Dictionary<int, double> AbilW = KWD(AbilWRaw);
+    public static readonly Dictionary<int, int[]> FinalStats = KAI(FinalRaw);
+    public static readonly Dictionary<int, string[]> Moves = KMoves(MovesRaw);
+    public static readonly double[][] Chart = KChart(ChartRaw);
+    public static readonly string[][] Dex = KDex(DexRaw);
+    public static readonly string[] Maps = MapsRaw.Split(';');
+    public static readonly Dictionary<int, int[]> BaseStats = KAI(BsRaw);
+    public static readonly Dictionary<int, double> Stars = KStars(StarsRaw);
+
+    static Dictionary<int, string> KV(string raw)
+    {
+        var d = new Dictionary<int, string>();
+        foreach (var part in raw.Split(';'))
+        {
+            if (part.Length == 0) continue;
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            int key;
+            if (!int.TryParse(part.Substring(0, c), out key)) continue;
+            d[key] = part.Substring(c + 1);
+        }
+        return d;
+    }
+    static Dictionary<int, double> KWD(string raw)
+    {
+        var d = new Dictionary<int, double>();
+        return d;
+    }
+    static Dictionary<int, int[]> KAI(string raw)
+    {
+        var d = new Dictionary<int, int[]>();
+        foreach (var part in raw.Split(';'))
+        {
+            if (part.Length == 0) continue;
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            int code;
+            if (!int.TryParse(part.Substring(0, c), out code)) continue;
+            var f = part.Substring(c + 1).Split(',');
+            var v = new int[f.Length];
+            for (int i = 0; i < f.Length; i++) v[i] = int.Parse(f[i]);
+            d[code] = v;
+        }
+        return d;
+    }
+    static Dictionary<int, string[]> KMoves(string raw)
+    {
+        var d = new Dictionary<int, string[]>();
+        foreach (var part in raw.Split(';'))
+        {
+            if (part.Length == 0) continue;
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            var f = part.Substring(c + 1).Split(',');
+            if (f.Length < 4) continue;
+            int kcode;
+            if (!int.TryParse(part.Substring(0, c), out kcode)) continue;
+            d[kcode] = new[] { f[0], f[1], f[2], f[3] };
+        }
+        return d;
+    }
+    static double[][] KChart(string raw)
+    {
+        var vals = raw.Split(',');
+        var m = new double[17][];
+        for (int a = 0; a < 17; a++)
+        {
+            m[a] = new double[17];
+            for (int d = 0; d < 17; d++)
+                m[a][d] = double.Parse(vals[a * 17 + d], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return m;
+    }
+    static string[][] KDex(string raw)
+    {
+        var rows = raw.Split('\n');
+        var list = new List<string[]>();
+        foreach (var r in rows)
+        {
+            if (r.Length == 0) continue;
+            list.Add(r.Split('\t'));
+        }
+        return list.ToArray();
+    }
+
+    static Dictionary<int, double> KStars(string raw)
+    {
+        var d = new Dictionary<int, double>();
+        foreach (var part in raw.Split(';'))
+        {
+            if (part.Length == 0) continue;
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            int code;
+            if (!int.TryParse(part.Substring(0, c), out code)) continue;
+            double v;
+            if (double.TryParse(part.Substring(c + 1), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out v)) d[code] = v;
+        }
+        return d;
+    }
+
+    static Dictionary<string, int> codeByName;
+
+    public static int AbilPoints(string name)
+    {
+        int p;
+        return (name != null && AbilPts.TryGetValue(name, out p)) ? p : 0;
+    }
+
+    // true when this ability scores strictly better than the species' other abilities
+    public static bool IsBestAbility(int code, string current)
+    {
+        int nat;
+        if (!NatMap.TryGetValue(code, out nat)) return false;
+        string[] list;
+        if (!Abil.TryGetValue(nat, out list)) return false;
+        int mine = AbilPoints(current);
+        int bestOther = int.MinValue;
+        bool hasOther = false;
+        foreach (var a in list)
+        {
+            if (a == null || a.Length == 0) continue;
+            if (a == current) continue;
+            hasOther = true;
+            if (AbilPoints(a) > bestOther) bestOther = AbilPoints(a);
+        }
+        if (!hasOther) return false;
+        return mine > bestOther;
+    }
+
+    public static int CodeOf(string name)
+    {
+        if (codeByName == null)
+        {
+            codeByName = new Dictionary<string, int>();
+            foreach (var kv in Names)
+                if (!codeByName.ContainsKey(kv.Value)) codeByName[kv.Value] = kv.Key;
+        }
+        int c;
+        return codeByName.TryGetValue(name, out c) ? c : -1;
+    }
+
+    // same formula the party/enemy panels use (slot-0 ability)
+    public static double DexStarValue(int code, string fallback)
+    {
+        if (code >= 0)
+        {
+            int sc = Score(code, AbilName(code, 0));
+            if (sc > 0) return Math.Max(0.5, Math.Min(5.0, sc / 20.0));
+        }
+        double fb;
+        if (double.TryParse(fallback, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out fb)) return fb;
+        return 0.5;
+    }
+
+    public static string MonName(int code)
+    {
+        string v;
+        return Names.TryGetValue(code, out v) ? v : ("0x" + code.ToString("X3"));
+    }
+    public static string TypeOf(int code)
+    {
+        string v;
+        return Types.TryGetValue(code, out v) ? v : "?";
+    }
+    public static string AbilName(int code, int slot)
+    {
+        int nat;
+        if (!NatMap.TryGetValue(code, out nat)) return "—";
+        string[] a;
+        if (!Abil.TryGetValue(nat, out a)) return "—";
+        string v = (slot == 1 && a[1] != "") ? a[1] : a[0];
+        return v == "" ? "—" : v;
+    }
+    public static double Eff(string atk, string defList)
+    {
+        int ai = Array.IndexOf(TypeNames, atk);
+        if (ai < 0) return 1;
+        double v = 1;
+        foreach (var dn in defList.Split('/'))
+        {
+            int di = Array.IndexOf(TypeNames, dn);
+            if (di >= 0) v *= Chart[ai][di];
+        }
+        return v;
+    }
+    public static string EvYieldOf(int code)
+    {
+        string v;
+        return EvYield.TryGetValue(code, out v) ? v : "—";
+    }
+    public static string ItemLabel(int id)
+    {
+        if (id <= 0) return "无";
+        string nm;
+        return Items.TryGetValue(id, out nm) ? nm + "(#" + id + ")" : "#" + id;
+    }
+    public static string DropLabel(int code)
+    {
+        string raw;
+        if (!Drops.TryGetValue(code, out raw) || raw.Length == 0) return "";
+        var parts = new List<string>();
+        foreach (var it in raw.Split(';'))
+        {
+            var seg = it.Split(':');
+            if (seg.Length < 2) continue;
+            string nm = seg[0], idTxt = "", pct;
+            if (seg.Length >= 3)
+            {
+                if (seg[1].StartsWith("#")) idTxt = "(" + seg[1] + ")";
+                pct = seg[2];
+            }
+            else pct = seg[1];
+            parts.Add(nm + idTxt + "(" + pct + "%)");
+        }
+        return string.Join("、", parts.ToArray());
+    }
+    public static readonly Dictionary<string, int> AbilPts = new Dictionary<string, int>
+    {
+        { "威吓", 10 }, { "浮游", 10 }, { "大力士", 10 }, { "瑜伽之力", 10 }, { "加速", 10 },
+        { "神奇守护", 10 }, { "变幻自如", 10 }, { "舍身", 9 }, { "技术高手", 9 }, { "多重鳞片", 9 },
+        { "毛皮大衣", 9 }, { "恶作剧之心", 9 }, { "魔法反射", 8 }, { "再生力", 8 }, { "自然回复", 7 },
+        { "蓄水", 7 }, { "蓄电", 7 }, { "引火", 7 }, { "避雷针", 7 }, { "同步", 6 }, { "复制", 6 },
+        { "结实", 6 }, { "坚硬", 6 }, { "精神力", 5 }, { "孢子", 5 }, { "静电", 4 }, { "锐利目光", 4 },
+        { "脱皮", 4 }, { "沙隐", 3 }, { "雪隐", 3 }, { "不屈之心", 3 }, { "虫之预感", 3 },
+        { "猛火", 3 }, { "激流", 3 }, { "茂盛", 3 },
+        { "飞毛腿", 3 }, { "逃跑", -6 }, { "逃足", -6 }, { "蹒跚", -6 }, { "懒惰", -12 }, { "慢启动", -12 },
+        { "笨拙", -8 }, { "无防守", -8 }, { "心情不定", -10 }, { "懦弱", -10 }
+    };
+
+    public static int Score(int code, string ability)
+    {
+        int[] f;
+        if (!FinalStats.TryGetValue(code, out f)) return 0;
+        int bst = f[0], atk = f[1], spa = f[2], spe = f[3];
+        double bstPct = Clamp01((bst - 300.0) / 380.0);
+        double off = Math.Max(atk, spa) + 0.6 * spe;
+        double dist = Clamp01((off - 80.0) / 120.0);
+        double v = 50.0 * bstPct + 40.0 * dist;
+        int pts = 0;
+        if (ability != null) AbilPts.TryGetValue(ability, out pts);
+        int sc = (int)Math.Round(v) + pts;
+        return sc < 0 ? 0 : (sc > 100 ? 100 : sc);
+    }
+    static double Clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+    public static string ScoreLabel(int sc)
+    {
+        if (sc >= 85) return "顶级";
+        if (sc >= 70) return "优秀";
+        if (sc >= 55) return "值得培养";
+        if (sc >= 40) return "一般";
+        return "不推荐";
+    }
+}
+
+class Mon
+{
+    public int Code, Level, Hp, MaxHp, Nature, AbilSlot, Item;
+    public int Atk, Def, Spe, Spa, Spd;
+    public int[] Ev = new int[6], Iv = new int[6];
+    public int[] Moves4 = new int[4];
+    public uint Pid;
+}
+
+static class Bridge
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct MEMORY_BASIC_INFORMATION
+    {
+        public IntPtr BaseAddress, AllocationBase;
+        public uint AllocationProtect;
+        public IntPtr RegionSize;
+        public uint State, Protect, Type;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int acc, bool inh, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
+    [DllImport("kernel32.dll")] static extern IntPtr VirtualQueryEx(IntPtr h, IntPtr addr, out MEMORY_BASIC_INFORMATION mbi, IntPtr len);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+    const int PROCESS_QUERY_INFORMATION = 0x400, PROCESS_VM_READ = 0x10;
+    const uint MEM_COMMIT = 0x1000, PAGE_NOACCESS = 0x01, PAGE_GUARD = 0x100;
+
+    public static IntPtr Proc = IntPtr.Zero;
+    public static int Pid;
+    public static long PartyBase = -1;
+    public static long EnemyAddr = -1;
+    public static List<Mon> Party = new List<Mon>();
+    public static Mon Enemy;
+    public static string Status = "";
+    public static bool FightActive;
+    public static string ProcName = "mGBA";
+
+    static readonly int[][] Order = {
+        new[]{0,1,2,3},new[]{0,1,3,2},new[]{0,2,1,3},new[]{0,2,3,1},new[]{0,3,1,2},new[]{0,3,2,1},
+        new[]{1,0,2,3},new[]{1,0,3,2},new[]{1,2,0,3},new[]{1,2,3,0},new[]{1,3,0,2},new[]{1,3,2,0},
+        new[]{2,0,1,3},new[]{2,0,3,1},new[]{2,1,0,3},new[]{2,1,3,0},new[]{2,3,0,1},new[]{2,3,1,0},
+        new[]{3,0,1,2},new[]{3,0,2,1},new[]{3,1,0,2},new[]{3,1,2,0},new[]{3,2,0,1},new[]{3,2,1,0}
+    };
+
+    static uint U32(byte[] b, int o) { return (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)); }
+    static int U16(byte[] b, int o) { return b[o] | (b[o + 1] << 8); }
+
+    public static bool ReadBytes(long addr, byte[] buf, int len)
+    {
+        IntPtr got;
+        return ReadProcessMemory(Proc, (IntPtr)addr, buf, (IntPtr)len, out got) && got.ToInt64() == len;
+    }
+
+    public static bool ParseMon(byte[] b, int o, out Mon m)
+    {
+        m = null;
+        if (o + 100 > b.Length) return false;
+        uint pid = U32(b, o), otid = U32(b, o + 4);
+        if (pid == 0 && otid == 0) return false;
+        if ((b[o + 0x13] & 0x02) == 0) return false;
+        int lvl = b[o + 0x54];
+        if (lvl < 1 || lvl > 100) return false;
+        uint key = pid ^ otid;
+        var dec = new byte[48];
+        for (int i = 0; i < 12; i++)
+        {
+            uint w = U32(b, o + 0x20 + i * 4) ^ key;
+            dec[i * 4] = (byte)w; dec[i * 4 + 1] = (byte)(w >> 8);
+            dec[i * 4 + 2] = (byte)(w >> 16); dec[i * 4 + 3] = (byte)(w >> 24);
+        }
+        ushort sum = 0;
+        for (int i = 0; i < 24; i++) sum += (ushort)U16(dec, i * 2);
+        if (sum != U16(b, o + 0x1C)) return false;
+        var ord = Order[pid % 24];
+        int gp = Array.IndexOf(ord, 0) * 12, ap = Array.IndexOf(ord, 1) * 12,
+            ep = Array.IndexOf(ord, 2) * 12, mp = Array.IndexOf(ord, 3) * 12;
+        int code = U16(dec, gp);
+        if (code < 1 || code > 0x19B) return false;
+        var mm = new Mon();
+        mm.Pid = pid; mm.Code = code; mm.Level = lvl; mm.Nature = (int)(pid % 25);
+        mm.AbilSlot = (U16(dec, mp + 6) >> 15) & 1;
+        mm.Hp = U16(b, o + 0x56); mm.MaxHp = U16(b, o + 0x58);
+        mm.Atk = U16(b, o + 0x5A); mm.Def = U16(b, o + 0x5C);
+        mm.Spe = U16(b, o + 0x5E); mm.Spa = U16(b, o + 0x60); mm.Spd = U16(b, o + 0x62);
+        mm.Item = U16(dec, gp + 2);
+        for (int i = 0; i < 4; i++) mm.Moves4[i] = U16(dec, ap + i * 2);
+        for (int i = 0; i < 6; i++) mm.Ev[i] = dec[ep + i];
+        int ivw = U16(dec, mp + 4) | (U16(dec, mp + 6) << 16);
+        for (int i = 0; i < 6; i++) mm.Iv[i] = (ivw >> (i * 5)) & 31;
+        m = mm;
+        return true;
+    }
+
+    public static bool dumpMode;
+    public static string DumpRanges()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("saveRanges=" + saveRanges.Count);
+        foreach (var r in saveRanges) sb.AppendLine(string.Format("  range 0x{0:X}..0x{1:X}", r[0], r[1]));
+        sb.AppendLine("savBytes=" + (savBytes == null ? 0 : savBytes.Length));
+        return sb.ToString();
+    }
+    public static readonly System.Text.StringBuilder DumpLog = new System.Text.StringBuilder();
+
+    static void DumpCand(long addr, int score, int code, int level, int hp, int maxhp)
+    {
+        DumpLog.AppendLine(string.Format("cand 0x{0:X} score={1} code={2} lv={3} hp={4}/{5}",
+            addr, score, code, level, hp, maxhp));
+    }
+
+    static HashSet<uint> savePids;
+    static byte[] savBytes;
+    static readonly List<long[]> saveRanges = new List<long[]>();
+
+    static void LoadSavePids()
+    {
+        savePids = new HashSet<uint>();
+        try
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            var files = System.IO.Directory.GetFiles(dir, "*.sav");
+            if (files.Length == 0) return;
+            byte[] data = null;
+            foreach (var f in files)
+            {
+                try
+                {
+                    using (var fs = new System.IO.FileStream(f, System.IO.FileMode.Open,
+                        System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+                    {
+                        var buf = new byte[fs.Length];
+                        fs.Read(buf, 0, buf.Length);
+                        if (data == null || buf.Length > data.Length) data = buf;
+                    }
+                }
+                catch { }
+            }
+            if (data == null) return;
+            savBytes = data;
+            for (int i = 0; i + 100 <= data.Length; i += 4)
+            {
+                Mon m;
+                if (!ParseMon(data, i, out m)) continue;
+                savePids.Add(m.Pid);
+                if (savePids.Count > 40) break;
+            }
+        }
+        catch { }
+    }
+
+    static long AllocationBaseOf(long addr)
+    {
+        var mbi = new MEMORY_BASIC_INFORMATION();
+        if (VirtualQueryEx(Proc, (IntPtr)addr, out mbi, (IntPtr)Marshal.SizeOf(mbi)) == IntPtr.Zero) return -1;
+        return mbi.AllocationBase.ToInt64();
+    }
+
+    static bool InSaveRange(long addr)
+    {
+        foreach (var r in saveRanges)
+            if (addr >= r[0] && addr < r[1]) return true;
+        return false;
+    }
+
+    // a real save copy must also match a second, far-away window of the file
+    static bool VerifySaveBase(long start)
+    {
+        if (savBytes == null || savBytes.Length < 0x9000) return false;
+        var probe = new byte[64];
+        if (!ReadBytes(start + 0x8000, probe, 64)) return false;
+        for (int k = 0; k < 64; k++) if (probe[k] != savBytes[0x8000 + k]) return false;
+        return true;
+    }
+
+    static void MarkSaveBuffer(byte[] chunk, int n, long chunkAddr)
+    {
+        if (savBytes == null || savBytes.Length < 0x4000) return;
+        if (saveRanges.Count > 8) return;
+        int sigOff = -1;
+        for (int o = 0; o + 32 <= savBytes.Length; o += 4)
+        {
+            int nz = 0;
+            for (int k = 0; k < 32; k++) if (savBytes[o + k] != 0) nz++;
+            if (nz >= 20) { sigOff = o; break; }
+        }
+        if (sigOff < 0) return;
+        if (sigOff + 24 > savBytes.Length) return;
+        for (int i = 0; i + 24 <= n; i++)
+        {
+            if (chunk[i] != savBytes[sigOff]) continue;
+            bool ok = true;
+            for (int k = 1; k < 24; k++)
+                if (chunk[i + k] != savBytes[sigOff + k]) { ok = false; break; }
+            if (!ok) continue;
+            long start = chunkAddr + i - sigOff;
+            if (!VerifySaveBase(start)) continue;
+            saveRanges.Add(new[] { start, start + savBytes.Length + 0x100 });
+        }
+    }
+
+    static bool FindParty()
+    {
+        var buf = new byte[1 << 20];
+        var mbi = new MEMORY_BASIC_INFORMATION();
+        long addr = 0;
+        IntPtr got;
+        saveRanges.Clear();
+        long best = -1; int bestScore = int.MinValue;
+        while (VirtualQueryEx(Proc, (IntPtr)addr, out mbi, (IntPtr)Marshal.SizeOf(mbi)) != IntPtr.Zero)
+        {
+            long baseAddr = mbi.BaseAddress.ToInt64();
+            long size = mbi.RegionSize.ToInt64();
+            if (size <= 0) break;
+            bool ok = mbi.State == MEM_COMMIT && (mbi.Protect & PAGE_NOACCESS) == 0 && (mbi.Protect & PAGE_GUARD) == 0;
+            if (ok && size < 256L * 1024 * 1024)
+            {
+                for (long off = 0; off < size; off += buf.Length)
+                {
+                    int chunk = (int)Math.Min(buf.Length, size - off);
+                    if (!ReadProcessMemory(Proc, (IntPtr)(baseAddr + off), buf, (IntPtr)chunk, out got) || got.ToInt32() < 100) break;
+                    int n = got.ToInt32();
+                    MarkSaveBuffer(buf, n, baseAddr + off);
+                    for (int i = 0; i + 100 <= n; i += 4)
+                    {
+                        if (buf[i + 0x54] < 1 || buf[i + 0x54] > 100) continue;
+                        if (buf[i + 0x55] != 0xFF) continue;
+                        if (buf[i + 0x50] != 0 || buf[i + 0x51] != 0 || buf[i + 0x52] != 0 || buf[i + 0x53] != 0) continue;
+                        Mon t;
+                        if (!ParseMon(buf, i, out t)) continue;
+                        long cand = baseAddr + off + i;
+                        int sc = 0;
+                        if (i + 200 <= n) { Mon t2; if (ParseMon(buf, i + 100, out t2)) sc += 20; }
+                        var probe = new byte[100];
+                        if (ReadBytes(cand + 0x258, probe, 100)) { Mon t3; if (ParseMon(probe, 0, out t3)) sc += 200; }
+                        if (InSaveRange(cand)) continue;
+                        // gPlayerParty is at EWRAM base + 0x244EC: require the candidate to sit
+                        // exactly there inside its own allocation (rejects .sav echoes and mirrors).
+                        if (cand - AllocationBaseOf(cand) != 0x244EC) continue;
+                        if (savePids != null && savePids.Contains(t.Pid)) sc -= 60; else sc += 10;
+                        if (sc > bestScore) { bestScore = sc; best = cand; }
+                        if (dumpMode) DumpCand(cand, sc, t.Code, t.Level, t.Hp, t.MaxHp);
+                    }
+                }
+            }
+            addr = baseAddr + size;
+            if (addr > 0x7FFFFFFFFFFF) break;
+        }
+        if (best < 0) return false;
+        PartyBase = best;
+        return true;
+    }
+
+    static bool ProcessAlive()
+    {
+        try
+        {
+            var p = System.Diagnostics.Process.GetProcessById(Pid);
+            return !p.HasExited;
+        }
+        catch { return false; }
+    }
+
+    static bool EnsureProcess()
+    {
+        if (Proc != IntPtr.Zero)
+        {
+            if (ProcessAlive()) return true;
+            // emulator was closed: drop the stale handle so we re-attach on the next launch
+            try { CloseHandle(Proc); } catch { }
+            Proc = IntPtr.Zero; Pid = 0; PartyBase = -1; Enemy = null; EnemyRaw = null;
+        }
+        int newPid = FindPid();
+        if (newPid == 0)
+        {
+            Status = "未找到模拟器进程（" + ProcName + "）";
+            Party = new List<Mon>(); Enemy = null; EnemyRaw = null;
+            return false;
+        }
+        if (newPid != Pid) { Party = new List<Mon>(); Enemy = null; EnemyRaw = null; }
+        Pid = newPid;
+        Proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, Pid);
+        if (Proc == IntPtr.Zero) { Status = "打不开模拟器进程"; return false; }
+        PartyBase = -1;
+        Enemy = null; EnemyRaw = null;
+        LoadSavePids();
+        return true;
+    }
+
+    static int failCount;
+
+    static void HardReset()
+    {
+        try { if (Proc != IntPtr.Zero) CloseHandle(Proc); } catch { }
+        Proc = IntPtr.Zero; Pid = 0; PartyBase = -1;
+        Party = new List<Mon>(); Enemy = null; EnemyRaw = null;
+        failCount = 0;
+    }
+
+    public static bool RefreshData()
+    {
+        if (!EnsureProcess()) { Party = new List<Mon>(); Enemy = null; EnemyRaw = null; return false; }
+        if (PartyBase < 0 && !FindParty())
+        {
+            Status = "没找到队伍数据";
+            Party = new List<Mon>(); Enemy = null; EnemyRaw = null;
+            if (++failCount >= 3) HardReset();
+            return false;
+        }
+        var buf = new byte[6 * 100];
+        if (!ReadBytes(PartyBase, buf, buf.Length))
+        {
+            PartyBase = -1; Status = "读取失败";
+            Party = new List<Mon>(); Enemy = null; EnemyRaw = null;
+            if (++failCount >= 3) HardReset();
+            return false;
+        }
+        Party = new List<Mon>();
+        for (int i = 0; i < 6; i++)
+        {
+            Mon m;
+            if (!ParseMon(buf, i * 100, out m)) break;
+            Party.Add(m);
+        }
+        if (Party.Count == 0)
+        {
+            PartyBase = -1;
+            if (++failCount >= 3) HardReset();
+            return false;
+        }
+        failCount = 0;
+        Status = "";
+        return true;
+    }
+
+    public static byte[] EnemyRaw;
+
+    public static void RefreshEnemy()
+    {
+        if (PartyBase < 0) return;
+        var probe = new byte[100];
+        if (!ReadBytes(PartyBase + 0x258, probe, 100)) { Enemy = null; EnemyRaw = null; return; }
+        Mon m;
+        if (!ParseMon(probe, 0, out m)) { Enemy = null; EnemyRaw = null; return; }
+        Enemy = m;
+        EnemyRaw = probe;
+    }
+
+    public static bool ReadPos(out int x, out int y)
+    {
+        x = y = -1;
+        if (PartyBase <= 0) return false;
+        var b = new byte[4];
+        if (!ReadBytes(PartyBase + 0x12E74, b, 4)) return false;
+        x = b[0] | (b[1] << 8);
+        y = b[2] | (b[3] << 8);
+        return true;
+    }
+
+    static int FindPid()
+    {
+        foreach (var p in System.Diagnostics.Process.GetProcessesByName(ProcName))
+            return p.Id;
+        return 0;
+    }
+
+    public static string MatchupBadge(Mon m, out double mult, out int kind)
+    {
+        mult = 1; kind = -1;
+        if (Enemy == null || !FightActive) return "";
+        string mine = Data.TypeOf(m.Code), theirs = Data.TypeOf(Enemy.Code);
+        if (mine == "?" || theirs == "?") return "";
+        double own = 0, foe = 0;
+        foreach (var t in mine.Split('/')) own = Math.Max(own, Data.Eff(t, theirs));
+        foreach (var t in theirs.Split('/')) foe = Math.Max(foe, Data.Eff(t, mine));
+        if (own >= 2 && own >= foe) { mult = own; kind = 0; return "克制"; }
+        if (foe >= 2) { mult = foe; kind = 1; return "被克制"; }
+        double bestMove = 0;
+        foreach (var mid in m.Moves4)
+        {
+            if (mid == 0 || !Data.Moves.ContainsKey(mid)) continue;
+            var mv = Data.Moves[mid];
+            if (mv[3] == "变") continue;
+            double e = Data.Eff(mv[2], theirs);
+            if (e > bestMove) bestMove = e;
+        }
+        if (bestMove >= 2) { mult = bestMove; kind = 2; return "招式克制"; }
+        return "";
+    }
+    public static string MultText(double v)
+    {
+        if (v == 4) return "×4";
+        if (v == 2) return "×2";
+        if (v == 0.25) return "×0.25";
+        if (v == 0.5) return "×0.5";
+        return "×" + v.ToString("0.##");
+    }
+    public static Color BadgeColor(int kind)
+    {
+        if (kind == 0) return Color.FromArgb(126, 224, 168);
+        if (kind == 1) return Color.FromArgb(240, 110, 110);
+        if (kind == 2) return Color.FromArgb(255, 203, 107);
+        return Color.FromArgb(170, 178, 194);
+    }
+    public static Color StatColor(string s)
+    {
+        if (s.StartsWith("速度")) return Color.FromArgb(96, 170, 255);
+        if (s.StartsWith("特攻") || s.StartsWith("特防")) return Color.FromArgb(190, 140, 240);
+        if (s.StartsWith("物攻") || s.StartsWith("物防")) return Color.FromArgb(240, 110, 110);
+        if (s.StartsWith("HP")) return Color.FromArgb(120, 220, 150);
+        return Color.FromArgb(170, 178, 194);
+    }
+}
+
+class Theme
+{
+    public static readonly Color Bg = Color.FromArgb(236, 223, 194);
+    public static readonly Color Panel = Color.FromArgb(200, 70, 47);
+    public static readonly Color Line = Color.FromArgb(122, 96, 62);
+    public static readonly Color Text = Color.FromArgb(59, 48, 37);
+    public static readonly Color Dim = Color.FromArgb(124, 106, 82);
+    public static readonly Color Accent = Color.FromArgb(59, 114, 196);
+    public static readonly Color Good = Color.FromArgb(64, 150, 74);
+    public static readonly Color Warn = Color.FromArgb(214, 145, 30);
+    public static readonly Color Bad = Color.FromArgb(196, 66, 48);
+    public static readonly Color Card = Color.FromArgb(252, 245, 226);
+    public static readonly Color Track = Color.FromArgb(216, 201, 168);
+    public static readonly Font FName = new Font("Microsoft YaHei", 10.5f, FontStyle.Bold);
+    public static readonly Font FSmall = new Font("Microsoft YaHei", 8.5f);
+    public static readonly Font FTitle = new Font("Microsoft YaHei", 9.5f, FontStyle.Bold);
+    public static readonly Font FChip = new Font("Microsoft YaHei", 7.5f, FontStyle.Bold);
+    public static readonly Font FNum = new Font("Consolas", 8.5f);
+    public static readonly Font FStar = new Font("Microsoft YaHei", 10.5f);
+
+    public static GraphicsPath Round(Rectangle r, int rad)
+    {
+        var path = new GraphicsPath();
+        int d = rad * 2;
+        if (d <= 0 || r.Width <= d || r.Height <= d) { path.AddRectangle(r); return path; }
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+    public static void FillRound(Graphics g, Color c, Rectangle r, int rad)
+    {
+        using (var path = Round(r, rad)) using (var b = new SolidBrush(c)) g.FillPath(b, path);
+    }
+    public static void StrokeRound(Graphics g, Color c, Rectangle r, int rad, float w)
+    {
+        using (var path = Round(r, rad)) using (var pen = new Pen(c, w)) g.DrawPath(pen, path);
+    }
+    public static Color TypeColor(string t)
+    {
+        switch (t)
+        {
+            case "一般": return Color.FromArgb(168, 168, 120);
+            case "格斗": return Color.FromArgb(192, 48, 40);
+            case "飞行": return Color.FromArgb(168, 144, 240);
+            case "毒": return Color.FromArgb(160, 64, 160);
+            case "地面": return Color.FromArgb(214, 178, 88);
+            case "岩石": return Color.FromArgb(184, 160, 56);
+            case "虫": return Color.FromArgb(152, 168, 24);
+            case "幽灵": return Color.FromArgb(112, 88, 152);
+            case "钢": return Color.FromArgb(160, 160, 190);
+            case "火": return Color.FromArgb(240, 128, 48);
+            case "水": return Color.FromArgb(104, 144, 240);
+            case "草": return Color.FromArgb(104, 184, 64);
+            case "电": return Color.FromArgb(232, 192, 40);
+            case "超能": return Color.FromArgb(248, 88, 136);
+            case "冰": return Color.FromArgb(120, 200, 200);
+            case "龙": return Color.FromArgb(112, 56, 248);
+            case "恶": return Color.FromArgb(112, 88, 72);
+            case "妖精": return Color.FromArgb(238, 153, 172);
+            default: return Color.FromArgb(150, 150, 140);
+        }
+    }
+    public static float TypeChip(Graphics g, string type, float x, float y)
+    {
+        var sz = g.MeasureString(type, FChip);
+        int w = (int)sz.Width + 10;
+        var rect = new Rectangle((int)x, (int)y, w, 15);
+        FillRound(g, TypeColor(type), rect, 5);
+        using (var b = new SolidBrush(Color.White))
+            g.DrawString(type, FChip, b, x + 5, y + 1);
+        return w;
+    }
+    public static float DrawStars(Graphics g, float x, float y, double stars)
+    {
+        float cell = g.MeasureString("★", FStar).Width * 0.82f;
+        float cx = x;
+        for (int i = 1; i <= 5; i++)
+        {
+            string ch; Color c;
+            if (stars >= i) { ch = "★"; c = Color.FromArgb(226, 170, 40); }
+            else if (stars >= i - 0.5) { ch = "★"; c = Color.FromArgb(240, 209, 120); }
+            else { ch = "☆"; c = Color.FromArgb(186, 173, 143); }
+            float gw = g.MeasureString(ch, FStar).Width;
+            using (var b = new SolidBrush(c)) g.DrawString(ch, FStar, b, cx + (cell - gw) / 2f, y - 1);
+            cx += cell;
+        }
+        return cx - x;
+    }
+
+    public static Color HpColor(int hp, int max)
+    {
+        if (max <= 0) return Bad;
+        double r = (double)hp / max;
+        if (r > 0.5) return Color.FromArgb(88, 190, 90);
+        if (r > 0.2) return Color.FromArgb(230, 178, 48);
+        return Color.FromArgb(214, 74, 48);
+    }
+
+    // bar + "cur/max" text; returns the total width used
+    public static float DrawHpBar(Graphics g, float x, float y, int hp, int max, int barW)
+    {
+        var track = new Rectangle((int)x, (int)y + 2, barW, 9);
+        FillRound(g, Color.FromArgb(206, 190, 160), track, 4);
+        int w = max > 0 ? Math.Max(0, Math.Min(barW, hp * barW / max)) : 0;
+        if (w > 0) FillRound(g, HpColor(hp, max), new Rectangle((int)x, (int)y + 2, w, 9), 4);
+        StrokeRound(g, Color.FromArgb(150, 128, 96), track, 4, 1f);
+        string txt = hp + "/" + max;
+        using (var b = new SolidBrush(Text))
+            g.DrawString(txt, FSmall, b, x + barW + 6, y);
+        return barW + 6 + g.MeasureString(txt, FSmall).Width;
+    }
+
+    public static Color StatColor(string s)
+    {
+        if (s.StartsWith("速度")) return Color.FromArgb(58, 132, 210);
+        if (s.StartsWith("特攻") || s.StartsWith("特防")) return Color.FromArgb(150, 92, 200);
+        if (s.StartsWith("物攻") || s.StartsWith("物防")) return Color.FromArgb(198, 74, 60);
+        if (s.StartsWith("HP")) return Color.FromArgb(64, 150, 74);
+        return Dim;
+    }
+}
+
+class PageBase : Panel
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+    public const string Title = "口袋妖怪漆黑的魅影 5.0EX+BW 修复版 HUD v1.0";
+    public static readonly string[] TabNames = { "队伍", "速查", "设置" };
+    public Hud Owner;
+    public int ActiveTab;
+
+    public PageBase()
+    {
+        DoubleBuffered = true;
+        BackColor = Theme.Bg;
+    }
+
+    protected Rectangle TabRect(int i) { return new Rectangle(10 + i * 88, 31, 82, 26); }
+    protected int ScrollPad { get { return VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0; } }
+    protected Rectangle CloseRect() { return new Rectangle(Width - 40 - ScrollPad, 2, 28, 22); }
+    protected Rectangle MinRect() { return new Rectangle(Width - 72 - ScrollPad, 2, 26, 22); }
+
+    protected void PaintHeader(Graphics g) { PaintHeader(g, 0); }
+
+    protected void PaintHeader(Graphics g, int yOffset)
+    {
+        var st0 = g.Save();
+        g.TranslateTransform(0, yOffset);
+
+        using (var br = new SolidBrush(Theme.Panel)) g.FillRectangle(br, 0, 0, Width, 60);
+
+        // title row
+        using (var br = new SolidBrush(Color.FromArgb(255, 244, 232)))
+            g.DrawString("口袋妖怪漆黑的魅影 5.0EX+BW 修复版", Theme.FTitle, br, 14, 6);
+        float tw = g.MeasureString("口袋妖怪漆黑的魅影 5.0EX+BW 修复版", Theme.FTitle).Width;
+        using (var br = new SolidBrush(Color.FromArgb(240, 200, 184)))
+            g.DrawString("HUD v1.0", Theme.FSmall, br, 14 + tw + 6, 9);
+        using (var br = new SolidBrush(Color.FromArgb(240, 200, 184)))
+        using (var sfq = new StringFormat())
+        {
+            sfq.Alignment = StringAlignment.Center;
+            sfq.LineAlignment = StringAlignment.Center;
+            g.DrawString("✕", Theme.FSmall, br, CloseRect(), sfq);
+            g.DrawString("—", Theme.FSmall, br, MinRect(), sfq);
+        }
+
+        // tab row: text + underline for the active one
+        for (int i = 0; i < 3; i++)
+        {
+            var r = TabRect(i);
+            bool on = i == ActiveTab;
+            using (var sf = new StringFormat())
+            using (var br = new SolidBrush(on ? Color.FromArgb(255, 246, 234) : Color.FromArgb(255, 214, 200)))
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(TabNames[i], Theme.FTitle, br, r, sf);
+            }
+            if (on)
+            {
+                using (var br = new SolidBrush(Color.FromArgb(255, 246, 234)))
+                    g.FillRectangle(br, r.X + 18, 57, r.Width - 36, 3);
+            }
+        }
+
+        using (var br = new SolidBrush(Color.FromArgb(146, 46, 28))) g.FillRectangle(br, 0, 59, Width, 1);
+        g.Restore(st0);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Y >= 58) return;
+        for (int i = 0; i < 3; i++)
+            if (TabRect(i).Contains(e.Location)) { if (Owner != null) Owner.SetTab(i); return; }
+        if (CloseRect().Contains(e.Location)) { Application.Exit(); return; }
+        if (MinRect().Contains(e.Location)) { if (Owner != null) Owner.MinimizeHud(); return; }
+        ReleaseCapture();
+        SendMessage(FindForm().Handle, 0xA1, (IntPtr)2, IntPtr.Zero);   // caption drag
+    }
+}
+
+class PartyPanel : PageBase
+{
+    public PartyPanel() { AutoScroll = true; }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Theme.Bg);
+        PaintHeader(g, AutoScrollPosition.Y);
+        int y = 72;
+        if (Bridge.Party.Count == 0)
+        {
+            using (var br = new SolidBrush(Theme.Dim))
+                g.DrawString(Bridge.Status == "" ? "读取中…" : Bridge.Status, Theme.FSmall, br, 14, y);
+            return;
+        }
+        using (var brText = new SolidBrush(Theme.Text))
+        using (var brDim = new SolidBrush(Theme.Dim))
+        {
+            foreach (var m in Bridge.Party)
+            {
+                // same numbers as the dex "上限" column: final evolution base stats
+                int[] bs;
+                int[] fin;
+                if (Data.FinalStats.TryGetValue(m.Code, out fin) && fin.Length >= 7)
+                    bs = new[] { fin[6], fin[1], fin[4], fin[3], fin[2], fin[5] };
+                else if (!Data.BaseStats.TryGetValue(m.Code, out bs))
+                    bs = new[] { 0, 0, 0, 0, 0, 0 };
+                string ivTxt = "个体值  " + StatBlock(Data.StatShort, m.Iv);
+                string bsTxt = "种族值  " + StatBlock(Data.StatShort, bs);
+                float w1 = g.MeasureString(ivTxt, Theme.FSmall).Width;
+                float w2 = g.MeasureString(bsTxt, Theme.FSmall).Width;
+                bool wrap = 20 + w1 + 18 + w2 > Width - 40;
+                int cardH = wrap ? 116 : 98;
+
+                var card = new Rectangle(8, y, Width - 24, cardH);
+                Theme.FillRound(g, Theme.Card, card, 10);
+                Theme.StrokeRound(g, Theme.Line, card, 10, 1.4f);
+
+                int cy = y + 6;
+                float hpLabelX = 0;
+                string nameLine = Data.MonName(m.Code) + "  Lv" + m.Level;
+                g.DrawString(nameLine, Theme.FName, brText, card.X + 10, cy);
+                string hpTxt = m.Hp + "/" + m.MaxHp;
+                float hpTxtW = g.MeasureString(hpTxt, Theme.FSmall).Width;
+                float hpRight = card.Right - 14;
+                float hpTxtX = hpRight - hpTxtW;
+                int hpBarW = 82;
+                float hpBarX = hpTxtX - hpBarW - 6;
+                float hpLblW = g.MeasureString("HP", Theme.FSmall).Width;
+                hpLabelX = hpBarX - hpLblW - 6;
+                using (var b = new SolidBrush(Theme.Dim))
+                    g.DrawString("HP", Theme.FSmall, b, hpLabelX, cy + 1);
+                Theme.DrawHpBar(g, hpBarX, cy + 1, m.Hp, m.MaxHp, hpBarW);
+
+                double mult; int kind;
+                string badge = Bridge.MatchupBadge(m, out mult, out kind);
+                if (badge.Length > 0)
+                {
+                    float nw = g.MeasureString(nameLine, Theme.FName).Width;
+                    string txt = badge + Bridge.MultText(mult);
+                    var sz = g.MeasureString(txt, Theme.FChip);
+                    var chip = new Rectangle((int)(card.X + 10 + nw + 8), cy + 1, (int)sz.Width + 10, 17);
+                    Theme.FillRound(g, Bridge.BadgeColor(kind), chip, 6);
+                    using (var b = new SolidBrush(Color.White))
+                        g.DrawString(txt, Theme.FChip, b, chip.X + 5, chip.Y + 1);
+                }
+                cy += 24;
+
+                float tx = card.X + 10;
+                foreach (var tp in Data.TypeOf(m.Code).Split('/'))
+                    tx += Theme.TypeChip(g, tp, tx, cy) + 4;
+                var nat = Data.Natures[m.Nature];
+                string natTxt = (nat[1] == "" && nat[2] == "") ? nat[0] : nat[0] + "+" + nat[1] + "−" + nat[2];
+                int score = Data.Score(m.Code, Data.AbilName(m.Code, m.AbilSlot));
+                double st = Math.Max(0.5, Math.Min(5.0, score / 20.0));
+                string stTxt = "(" + st.ToString("0.0") + ")";
+                float starCell = g.MeasureString("★", Theme.FStar).Width * 0.82f;
+                float stLabelW = g.MeasureString(stTxt, Theme.FSmall).Width;
+
+                string itemTxt = "携带 " + Data.ItemLabel(m.Item);
+                float itemW = g.MeasureString(itemTxt, Theme.FSmall).Width;
+                float starX = hpLabelX;                                          // left edge matches the HP label
+                float itemX = card.Right - 420;                                  // moved left, fixed column
+                using (var b = new SolidBrush(Theme.Dim))
+                    g.DrawString(itemTxt, Theme.FSmall, b, itemX, cy + 1);
+
+                string abilTxt = natTxt + "  特性 " + Data.AbilName(m.Code, m.AbilSlot);
+                float abilX = tx + 6;
+                using (var sf2 = new StringFormat())
+                {
+                    sf2.Trimming = StringTrimming.EllipsisCharacter;
+                    sf2.FormatFlags = StringFormatFlags.NoWrap;
+                    g.DrawString(abilTxt, Theme.FSmall, brDim,
+                        new RectangleF(abilX, cy + 1, Math.Max(30, itemX - abilX - 8), 16), sf2);
+                }
+                if (Data.IsBestAbility(m.Code, Data.AbilName(m.Code, m.AbilSlot)))
+                {
+                    float bx = abilX + g.MeasureString(abilTxt, Theme.FSmall).Width - 1f;
+                    if (bx + 44 < itemX)
+                    {
+                        using (var b = new SolidBrush(Theme.Good))
+                            g.DrawString("(最优)", Theme.FSmall, b, bx, cy + 1);
+                    }
+                }
+                Theme.DrawStars(g, starX, cy, st);
+                float stX = starX + starCell * 5f + 3;
+                using (var b = new SolidBrush(Theme.Dim))
+                    g.DrawString(stTxt, Theme.FSmall, b, stX, cy + 1);
+
+                cy += 22;
+
+                int evSum = 0; foreach (var v in m.Ev) evSum += v;
+                string head = "努力值 " + evSum + "/510";
+                g.DrawString(head, Theme.FSmall, brDim, card.X + 10, cy);
+                float ex = card.X + 10 + g.MeasureString(head, Theme.FSmall).Width + 10;
+                for (int i = 0; i < 6; i++)
+                {
+                    string seg = Data.StatShort[i] + " " + m.Ev[i];
+                    using (var b = new SolidBrush(Theme.StatColor(Data.StatName[i])))
+                        g.DrawString(seg, Theme.FSmall, b, ex, cy);
+                    ex += g.MeasureString(seg, Theme.FSmall).Width + 10;
+                }
+                cy += 19;
+
+                g.DrawString(ivTxt, Theme.FSmall, brDim, card.X + 10, cy);
+                // fixed column so 种族值 lines up across cards regardless of IV digit widths
+                float bsX = wrap ? card.X + 10 : Math.Max(card.X + 292, card.X + 34 + w1);
+                float bsY = wrap ? cy + 17 : cy;
+                g.DrawString(bsTxt, Theme.FSmall, brDim, bsX, bsY);
+                int bsSum = 0; for (int k = 0; k < bs.Length; k++) bsSum += bs[k];
+                g.DrawString("(总值 " + bsSum + ")", Theme.FSmall, brDim,
+                    bsX + g.MeasureString(bsTxt, Theme.FSmall).Width + 6, bsY);
+
+                y += cardH + 8;
+            }
+        }
+        if (AutoScrollMinSize.Height != y + 6) AutoScrollMinSize = new Size(0, y + 6);
+    }
+
+    static string StatBlock(string[] labels, int[] vals)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < 6 && i < vals.Length; i++)
+        {
+            if (i > 0) sb.Append(" ");
+            sb.Append(labels[i]).Append(vals[i].ToString().PadLeft(3));
+        }
+        return sb.ToString();
+    }
+}
+
+class EnemyForm : Form
+{
+    public EnemyForm()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
+        TopMost = true;
+        ShowInTaskbar = false;
+        BackColor = Theme.Bg;
+        Width = 600; Height = 240;
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - 640, 120);
+        DoubleBuffered = true;
+    }
+    public Action Moved;
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == 0x84 && (int)m.Result == 1) m.Result = (IntPtr)2;
+        if (m.Msg == 0x232 && Moved != null) Moved();
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Theme.Bg);
+
+        using (var br = new SolidBrush(Theme.Panel)) g.FillRectangle(br, 0, 0, Width, 30);
+        using (var br = new SolidBrush(Theme.Line)) g.FillRectangle(br, 0, 29, Width, 1);
+
+        var en = Bridge.Enemy;
+        if (en == null)
+        {
+            using (var b = new SolidBrush(Color.FromArgb(255, 235, 222)))
+                g.DrawString("当前无对战", Theme.FTitle, b, 12, 6);
+            Height = 44;
+            return;
+        }
+
+        using (var b = new SolidBrush(Color.FromArgb(255, 235, 222)))
+            g.DrawString("对手", Theme.FTitle, b, 12, 5);
+        using (var b = new SolidBrush(Color.White))
+            g.DrawString(Data.MonName(en.Code) + "  Lv" + en.Level, Theme.FName, b, 50, 4);
+        {
+            var track = new Rectangle(Width - 132, 10, 90, 9);
+            Theme.FillRound(g, Color.FromArgb(120, 40, 26), track, 4);
+            int w = en.MaxHp > 0 ? Math.Max(0, Math.Min(90, en.Hp * 90 / en.MaxHp)) : 0;
+            if (w > 0) Theme.FillRound(g, Theme.HpColor(en.Hp, en.MaxHp), new Rectangle(Width - 132, 10, w, 9), 4);
+            using (var b = new SolidBrush(Color.White))
+                g.DrawString(en.Hp + "/" + en.MaxHp, Theme.FSmall, b, Width - 36, 7);
+            using (var b = new SolidBrush(Color.FromArgb(255, 235, 222)))
+                g.DrawString("HP", Theme.FSmall, b, Width - 156, 7);
+        }
+
+        int moveCount = 0;
+        if (Bridge.Party.Count > 0)
+            foreach (var mid in Bridge.Party[0].Moves4) if (mid != 0) moveCount++;
+        int cardH = 106 + moveCount * 17;
+        var card = new Rectangle(8, 36, Width - 16, cardH);
+        Theme.FillRound(g, Theme.Card, card, 10);
+        Theme.StrokeRound(g, Theme.Line, card, 10, 1.4f);
+
+        int cy = card.Y + 6;
+        using (var brText = new SolidBrush(Theme.Text))
+        using (var brDim = new SolidBrush(Theme.Dim))
+        {
+            float tx = card.X + 10;
+            foreach (var tp in Data.TypeOf(en.Code).Split('/'))
+                tx += Theme.TypeChip(g, tp, tx, cy) + 4;
+            string abilTxt2 = "特性 " + Data.AbilName(en.Code, en.AbilSlot);
+            float abilX2 = tx + 6;
+            float starX2 = Width - 240;
+            g.DrawString(abilTxt2, Theme.FSmall, brDim, abilX2, cy + 1);
+            if (Data.IsBestAbility(en.Code, Data.AbilName(en.Code, en.AbilSlot)))
+            {
+                float bx2 = abilX2 + g.MeasureString(abilTxt2, Theme.FSmall).Width - 1f;
+                using (var b = new SolidBrush(Theme.Good))
+                    g.DrawString("(最优)", Theme.FSmall, b, bx2, cy + 1);
+            }
+            int score2 = Data.Score(en.Code, Data.AbilName(en.Code, en.AbilSlot));
+            double st2 = Math.Max(0.5, Math.Min(5.0, score2 / 20.0));
+            float sw2 = Theme.DrawStars(g, starX2, cy, st2);
+            using (var b = new SolidBrush(Theme.Dim))
+                Theme.DrawStars(g, starX2, cy, st2);
+            string stTxt2 = "(" + st2.ToString("0.0") + ")";
+            using (var b = new SolidBrush(Theme.Dim))
+                g.DrawString(stTxt2, Theme.FSmall, b, starX2 + sw2 + 3, cy + 1);
+
+            cy += 21;
+
+            string weak = "", resist = "";
+            string mine = Data.TypeOf(en.Code);
+            if (mine != "?")
+            {
+                var w = new List<string>(); var r2 = new List<string>();
+                foreach (var an in Data.TypeNames)
+                {
+                    double ef = Data.Eff(an, mine);
+                    if (ef > 1) w.Add(an);
+                    else if (ef < 1) r2.Add(an);
+                }
+                weak = string.Join("/", w.ToArray());
+                resist = string.Join("/", r2.ToArray());
+            }
+            g.DrawString("弱点 " + (weak.Length > 0 ? weak : "无"), Theme.FSmall, brText, card.X + 10, cy);
+            g.DrawString("抵抗 " + (resist.Length > 0 ? resist : "无"), Theme.FSmall, brDim, card.X + 190, cy);
+            cy += 19;
+
+            g.DrawString("携带 " + Data.ItemLabel(en.Item), Theme.FSmall, brDim, card.X + 10, cy);
+            string dl = Data.DropLabel(en.Code);
+            using (var b = new SolidBrush(Color.FromArgb(176, 96, 20)))
+                g.DrawString("掉落 " + (dl.Length > 0 ? dl : "无"), Theme.FSmall, b, card.X + 190, cy);
+            cy += 19;
+
+            g.DrawString("击败可得 ", Theme.FSmall, brDim, card.X + 10, cy);
+            float ex = card.X + 10 + g.MeasureString("击败可得 ", Theme.FSmall).Width;
+            var parts = Data.EvYieldOf(en.Code).Split('、');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string seg = parts[i] + (i < parts.Length - 1 ? "、" : "");
+                using (var b = new SolidBrush(Theme.StatColor(parts[i])))
+                    g.DrawString(seg, Theme.FSmall, b, ex, cy);
+                ex += g.MeasureString(seg, Theme.FSmall).Width;
+            }
+            cy += 20;
+
+            if (Bridge.Party.Count > 0 && moveCount > 0)
+            {
+                using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, card.X + 8, cy, card.Right - 8, cy);
+                cy += 4;
+                g.DrawString("队首 " + Data.MonName(Bridge.Party[0].Code) + " 的招式", Theme.FSmall, brDim, card.X + 10, cy);
+                cy += 16;
+                foreach (var mid in Bridge.Party[0].Moves4)
+                {
+                    if (mid == 0) continue;
+                    string nm = Data.Moves.ContainsKey(mid) ? Data.Moves[mid][0] : ("#" + mid);
+                    string cls = Data.Moves.ContainsKey(mid) ? Data.Moves[mid][3] : "?";
+                    string tp = Data.Moves.ContainsKey(mid) ? Data.Moves[mid][2] : "?";
+                    float mx = card.X + 12;
+                    mx += Theme.TypeChip(g, tp, mx, cy) + 4;
+                    g.DrawString(nm, Theme.FSmall, brText, mx + 4, cy - 1);
+                    if (Data.Moves.ContainsKey(mid) && cls != "变")
+                    {
+                        int power = int.Parse(Data.Moves[mid][1]);
+                        var atk = Bridge.Party[0];
+                        double eff = Data.Eff(tp, Data.TypeOf(en.Code));
+                        int A = cls == "物" ? atk.Atk : atk.Spa;
+                        int Dd = cls == "物" ? en.Def : en.Spd;
+                        if (A <= 0) A = 1; if (Dd <= 0) Dd = 1;
+                        double baseD = (((2.0 * atk.Level / 5.0 + 2.0) * power * A / Dd) / 50.0) + 2.0;
+                        double stab = 1.0;
+                        foreach (var t in Data.TypeOf(atk.Code).Split('/')) if (t == tp) stab = 1.5;
+                        double pct = baseD * stab * eff * 0.925 / Math.Max(1, en.MaxHp) * 100.0;
+                        g.DrawString(string.Format("{0:0}%~{1:0}%", pct * 0.85, pct), Theme.FSmall, brDim, card.Right - 130, cy - 1);
+                        using (var b = new SolidBrush(eff >= 2 ? Theme.Good : (eff <= 0.5 ? Theme.Bad : Theme.Dim)))
+                            g.DrawString(Bridge.MultText(eff), Theme.FSmall, b, card.Right - 52, cy - 1);
+                    }
+                    else g.DrawString("变化", Theme.FSmall, brDim, card.Right - 130, cy - 1);
+                    cy += 17;
+                }
+            }
+        }
+        Height = card.Bottom + 8;
+    }
+}
+
+class DexPanel : PageBase
+{
+    readonly TextBox search = new TextBox();
+    readonly ComboBox cType = new ComboBox(), cEv = new ComboBox(), cStar = new ComboBox(), cMap = new ComboBox();
+    readonly ListView list = new ListView();
+    readonly Timer fillTimer = new Timer();
+    readonly List<string[]> pending = new List<string[]>();
+    int pendingIndex;
+
+    public DexPanel()
+    {
+        SetStyle(ControlStyles.UserPaint, true);
+
+        var bar = new FlowLayoutPanel();
+        bar.Location = new Point(0, 60); bar.Width = 700; bar.Height = 42; bar.BackColor = Theme.Card;
+        bar.Padding = new Padding(8, 7, 8, 0);
+        search.Width = 200; search.BackColor = Color.White; search.ForeColor = Theme.Text; search.BorderStyle = BorderStyle.FixedSingle;
+        cType.Width = 90; cEv.Width = 90; cStar.Width = 90; cMap.Width = 150;
+        foreach (var c in new[] { cType, cEv, cStar, cMap })
+        {
+            c.DropDownStyle = ComboBoxStyle.DropDownList;
+            c.BackColor = Color.White; c.ForeColor = Theme.Text;
+        }
+        cType.Items.Add("全部属性");
+        foreach (var t in Data.TypeNames) cType.Items.Add(t);
+        cEv.Items.Add("全部努力值");
+        foreach (var t in Data.StatName) cEv.Items.Add(t);
+        cStar.Items.Add("全部星级"); cStar.Items.Add("≥4.5★"); cStar.Items.Add("≥4★"); cStar.Items.Add("≥3.5★"); cStar.Items.Add("≥3★");
+        cMap.Items.Add("全部地点");
+        foreach (var mline in Data.Maps)
+        {
+            int c2 = mline.LastIndexOf(':');
+            if (c2 > 0) cMap.Items.Add(mline.Substring(0, c2));
+        }
+
+        // selection BEFORE wiring events, so we do not refill several times at startup
+        cType.SelectedIndex = 0; cEv.SelectedIndex = 0; cStar.SelectedIndex = 0; cMap.SelectedIndex = 0;
+
+        search.TextChanged += (s2, e2) => Fill();
+        cType.SelectedIndexChanged += (s2, e2) => Fill();
+        cEv.SelectedIndexChanged += (s2, e2) => Fill();
+        cStar.SelectedIndexChanged += (s2, e2) => Fill();
+        cMap.SelectedIndexChanged += (s2, e2) => Fill();
+
+        bar.Controls.Add(search); bar.Controls.Add(cType); bar.Controls.Add(cEv); bar.Controls.Add(cStar); bar.Controls.Add(cMap);
+        list.Location = new Point(0, 102); list.Width = 700; list.Height = 540;
+        list.View = View.Details; list.FullRowSelect = true;
+        list.BackColor = Theme.Card; list.ForeColor = Theme.Text; list.GridLines = false;
+        list.Columns.Add("星", 44); list.Columns.Add("名称", 100); list.Columns.Add("属性", 80);
+        list.Columns.Add("努力值", 90); list.Columns.Add("出现地点", 250); list.Columns.Add("推荐培养", 100);
+        list.Columns.Add("上限", 46);
+        Controls.Add(list); Controls.Add(bar);
+
+        fillTimer.Interval = 16;
+        fillTimer.Tick += (s2, e2) => PumpFill();
+        Fill();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Theme.Bg);
+        PaintHeader(e.Graphics);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        foreach (Control c in Controls)
+        {
+            if (c is FlowLayoutPanel) { c.Width = Width; c.Left = 0; }
+            if (c is ListView)
+            {
+                c.Width = Width; c.Left = 0; c.Height = Math.Max(80, Height - 102);
+                var lv = (ListView)c;
+                if (lv.Columns.Count == 7)
+                {
+                    int fixedW = 44 + 100 + 80 + 90 + 100 + 46;
+                    int locW = Math.Max(120, Width - fixedW - 24);
+                    lv.Columns[0].Width = 44; lv.Columns[1].Width = 100; lv.Columns[2].Width = 80;
+                    lv.Columns[3].Width = 90; lv.Columns[4].Width = locW;
+                    lv.Columns[5].Width = 100; lv.Columns[6].Width = 46;
+                }
+            }
+        }
+    }
+
+    bool Match(string[] row, string q, string ty, string ev, string map, double minStar)
+    {
+        if (row.Length < 8) return false;
+        int dcode = -1;
+        if (row.Length >= 9) int.TryParse(row[8], out dcode);
+        if (minStar > 0 && Data.DexStarValue(dcode, row[0]) < minStar) return false;
+        if (ty != null && Array.IndexOf(row[2].Split('/'), ty) < 0) return false;
+        if (ev != null && row[3].IndexOf(ev) < 0) return false;
+        if (map != null && ("|" + row[7] + "|").IndexOf("|" + map + "|") < 0) return false;
+        if (q.Length > 0 && (row[1] + row[2] + row[3] + row[4] + row[5]).IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) return false;
+        return true;
+    }
+
+    void Fill()
+    {
+        string q = search.Text.Trim();
+        string ty = cType.SelectedIndex > 0 ? (string)cType.SelectedItem : null;
+        string ev = cEv.SelectedIndex > 0 ? (string)cEv.SelectedItem : null;
+        string map = cMap.SelectedIndex > 0 ? (string)cMap.SelectedItem : null;
+        double minStar = 0;
+        if (cStar.SelectedIndex > 0) minStar = double.Parse(((string)cStar.SelectedItem).Replace("≥", "").Replace("★", ""));
+
+        pending.Clear();
+        foreach (var row in Data.Dex)
+            if (Match(row, q, ty, ev, map, minStar)) pending.Add(row);
+        pendingIndex = 0;
+
+        list.BeginUpdate();
+        list.Items.Clear();
+        list.EndUpdate();
+
+        PumpFill();
+        if (pendingIndex < pending.Count) fillTimer.Start();
+    }
+
+    public void Preload()
+    {
+        CreateControl();
+        list.CreateControl();
+        FillAll();
+    }
+
+    void FillAll()
+    {
+        string q = search.Text.Trim();
+        string ty = cType.SelectedIndex > 0 ? (string)cType.SelectedItem : null;
+        string ev = cEv.SelectedIndex > 0 ? (string)cEv.SelectedItem : null;
+        string map = cMap.SelectedIndex > 0 ? (string)cMap.SelectedItem : null;
+        double minStar = 0;
+        if (cStar.SelectedIndex > 0) minStar = double.Parse(((string)cStar.SelectedItem).Replace("≥", "").Replace("★", ""));
+        fillTimer.Stop();
+        list.BeginUpdate();
+        list.Items.Clear();
+        foreach (var row in Data.Dex)
+        {
+            if (!Match(row, q, ty, ev, map, minStar)) continue;
+            {
+                int rcode = -1;
+                if (row.Length >= 9) int.TryParse(row[8], out rcode);
+                list.Items.Add(new ListViewItem(new[] { Data.DexStarValue(rcode, row[0]).ToString("0.0"), row[1], row[2], row[3], row[4], row[5], row[6] }));
+            }
+        }
+        list.EndUpdate();
+        pending.Clear();
+        pendingIndex = 0;
+    }
+
+    void PumpFill()
+    {
+        list.BeginUpdate();
+        int n = 0;
+        while (pendingIndex < pending.Count && n < 60)
+        {
+            var row = pending[pendingIndex++];
+            int rcode = -1;
+                if (row.Length >= 9) int.TryParse(row[8], out rcode);
+                list.Items.Add(new ListViewItem(new[] { Data.DexStarValue(rcode, row[0]).ToString("0.0"), row[1], row[2], row[3], row[4], row[5], row[6] }));
+            n++;
+        }
+        list.EndUpdate();
+        if (pendingIndex >= pending.Count) fillTimer.Stop();
+    }
+}
+
+class SettingsPanel : PageBase
+{
+    public readonly TextBox exePath = new TextBox();
+    public readonly CheckBox showEnemy = new CheckBox();
+    public readonly Button browse = new Button();
+    public readonly Button apply = new Button();
+    public readonly NumericUpDown numW = new NumericUpDown();
+    public readonly NumericUpDown numH = new NumericUpDown();
+
+    public SettingsPanel()
+    {
+        SetStyle(ControlStyles.UserPaint, true);
+        var lbl1 = new Label(); lbl1.Text = "模拟器路径"; lbl1.ForeColor = Theme.Dim; lbl1.AutoSize = true;
+        lbl1.Location = new Point(16, 60);
+        exePath.Location = new Point(110, 56); exePath.Width = 330;
+        exePath.BackColor = Color.White; exePath.ForeColor = Theme.Text; exePath.BorderStyle = BorderStyle.FixedSingle;
+        browse.Text = "浏览"; browse.Location = new Point(450, 55); browse.Width = 60;
+        apply.Text = "保存设置"; apply.Location = new Point(18, 240); apply.Width = 96; apply.Height = 30;
+        foreach (var btn in new[] { browse, apply })
+        {
+            btn.FlatStyle = FlatStyle.Flat; btn.BackColor = Theme.Panel; btn.ForeColor = Color.White;
+            btn.FlatAppearance.BorderColor = Theme.Line;
+        }
+        showEnemy.Text = "显示对手窗口"; showEnemy.ForeColor = Theme.Text; showEnemy.AutoSize = true;
+        showEnemy.Location = new Point(16, 100);
+        var tip = new Label(); tip.ForeColor = Theme.Dim; tip.AutoSize = true; tip.Location = new Point(16, 140);
+        tip.Text = "路径留空则自动查找 mGBA。保存后下一次启动生效。";
+
+        var lblW = new Label(); lblW.Text = "宽度"; lblW.ForeColor = Theme.Dim; lblW.AutoSize = true;
+        lblW.Location = new Point(16, 180);
+        numW.Location = new Point(60, 176); numW.Width = 80;
+        numW.Minimum = 380; numW.Maximum = 2400; numW.Value = 720;
+        numW.BackColor = Color.White; numW.ForeColor = Theme.Text;
+        var lblH = new Label(); lblH.Text = "高度"; lblH.ForeColor = Theme.Dim; lblH.AutoSize = true;
+        lblH.Location = new Point(160, 180);
+        numH.Location = new Point(204, 176); numH.Width = 80;
+        numH.Minimum = 260; numH.Maximum = 1800; numH.Value = 720;
+        numH.BackColor = Color.White; numH.ForeColor = Theme.Text;
+        var lblHint = new Label(); lblHint.ForeColor = Theme.Dim; lblHint.AutoSize = true;
+        lblHint.Location = new Point(300, 180);
+        lblHint.Text = "改完点「保存设置」立即生效";
+        Controls.Add(lbl1); Controls.Add(exePath); Controls.Add(browse); Controls.Add(apply); Controls.Add(showEnemy); Controls.Add(tip);
+        Controls.Add(lblW); Controls.Add(numW); Controls.Add(lblH); Controls.Add(numH); Controls.Add(lblHint);
+        foreach (Control c in Controls) c.Top += 26;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Theme.Bg);
+        PaintHeader(e.Graphics);
+    }
+}
+
+class Hud : Form
+{
+    readonly PartyPanel partyPage = new PartyPanel();
+    readonly DexPanel dexPage = new DexPanel();
+    readonly SettingsPanel setPage = new SettingsPanel();
+    readonly EnemyForm enemyForm = new EnemyForm();
+    readonly Timer timer = new Timer();
+    int activeTab;
+    int battleX = -1, battleY = -1;
+    byte[] enemySnap = new byte[0];
+    uint hiddenPid;
+    bool snapInit;
+    int mainX = int.MinValue, mainY = int.MinValue, enemyX = int.MinValue, enemyY = int.MinValue;
+
+    public Hud()
+    {
+        Text = "漆黑的魅影 HUD";
+        this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
+        FormBorderStyle = FormBorderStyle.None;
+        BackColor = Theme.Bg;
+        Width = 720; Height = 720;
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - 640, 60);
+        ShowInTaskbar = true;
+        TopMost = true;
+        DoubleBuffered = true;
+
+        partyPage.Dock = DockStyle.Fill;
+        dexPage.Dock = DockStyle.Fill;
+        setPage.Dock = DockStyle.Fill;
+        Controls.Add(partyPage); Controls.Add(dexPage); Controls.Add(setPage);
+        partyPage.CreateControl(); dexPage.CreateControl(); setPage.CreateControl();
+        partyPage.Owner = this; dexPage.Owner = this; setPage.Owner = this;
+
+        LoadSettings();
+        SetTab(0);
+        timer.Interval = 400;
+        timer.Tick += (s, e) => Tick();
+        timer.Start();
+        Tick();
+    }
+
+    public void SetTab(int idx)
+    {
+        activeTab = idx;
+        partyPage.ActiveTab = idx; dexPage.ActiveTab = idx; setPage.ActiveTab = idx;
+        partyPage.Visible = idx == 0;
+        dexPage.Visible = idx == 1;
+        setPage.Visible = idx == 2;
+        if (idx == 0) partyPage.BringToFront();
+        if (idx == 1) dexPage.BringToFront();
+        if (idx == 2) setPage.BringToFront();
+        if (idx != 0) partyPage.SendToBack();
+        if (idx != 1) dexPage.SendToBack();
+        if (idx != 2) setPage.SendToBack();
+        partyPage.Invalidate(); dexPage.Invalidate(); setPage.Invalidate();
+    }
+
+    void Tick()
+    {
+        if (Bridge.RefreshData())
+        {
+            Bridge.RefreshEnemy();
+            UpdateEnemyVisibility();
+        }
+        else Bridge.Enemy = null;
+        if (activeTab == 0) partyPage.Invalidate();
+        if (enemyForm.Visible) enemyForm.Invalidate();
+    }
+
+    void UpdateEnemyVisibility()
+    {
+        if (WindowState == FormWindowState.Minimized)
+        {
+            enemyForm.Visible = false;
+            Bridge.FightActive = false;
+            return;
+        }
+        var en = Bridge.Enemy;
+        Bridge.FightActive = false;
+        if (en == null) { enemyForm.Visible = false; return; }
+        int px, py;
+
+        // A leftover record from the last battle survives in memory, so on the first tick we
+        // treat it as "already seen": the panel stays hidden until the record actually changes.
+        if (!snapInit)
+        {
+            snapInit = true;
+            enemySnap = Bridge.EnemyRaw != null ? (byte[])Bridge.EnemyRaw.Clone() : null;
+            if (Bridge.ReadPos(out px, out py)) { battleX = px; battleY = py; }
+            // no pid lock: if we start in the middle of a battle the panel should show at once;
+            // a leftover record from an old fight disappears as soon as the player walks a tile.
+        }
+        // new opponent / HP change => a real battle is running again
+        if (Bridge.EnemyRaw != null && enemySnap != null && Diff(Bridge.EnemyRaw, enemySnap))
+        {
+            enemySnap = (byte[])Bridge.EnemyRaw.Clone();
+            hiddenPid = 0;
+            if (Bridge.ReadPos(out px, out py)) { battleX = px; battleY = py; }
+        }
+        if (Bridge.ReadPos(out px, out py) && battleX >= 0 && (px != battleX || py != battleY))
+        {
+            hiddenPid = en.Pid; battleX = -1;
+            enemyForm.Visible = false;
+            return;
+        }
+        if (en.Pid == hiddenPid) { enemyForm.Visible = false; return; }
+        Bridge.FightActive = true;
+        battleX = px; battleY = py;
+        enemyForm.Visible = setPage.showEnemy.Checked;
+        if (enemyForm.Visible && !enemyForm.IsDisposed && enemyX == int.MinValue)
+            enemyForm.Location = new Point(Location.X + Width + 8, Location.Y);
+    }
+
+    static bool Diff(byte[] a, byte[] b)
+    {
+        if (a == null || b == null || a.Length != b.Length) return a != b;
+        for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return true;
+        return false;
+    }
+
+    void LoadSettings()
+    {
+        var path = System.IO.Path.Combine(Application.StartupPath, "hud.ini");
+        bool show = true;
+        string exe = "";
+        int cfgW = 0, cfgH = 0;
+        try
+        {
+            if (System.IO.File.Exists(path))
+                foreach (var ln in System.IO.File.ReadAllLines(path))
+                {
+                    int i = ln.IndexOf('=');
+                    if (i <= 0) continue;
+                    string k = ln.Substring(0, i).Trim(), v = ln.Substring(i + 1).Trim();
+                    if (k == "showEnemy") show = v == "1";
+                    if (k == "emulator") exe = v;
+                    int iv;
+                    if (k == "mainX" && int.TryParse(v, out iv)) mainX = iv;
+                    if (k == "mainY" && int.TryParse(v, out iv)) mainY = iv;
+                    if (k == "enemyX" && int.TryParse(v, out iv)) enemyX = iv;
+                    if (k == "enemyY" && int.TryParse(v, out iv)) enemyY = iv;
+                    if (k == "mainW" && int.TryParse(v, out iv)) cfgW = iv;
+                    if (k == "mainH" && int.TryParse(v, out iv)) cfgH = iv;
+                }
+        }
+        catch { }
+        setPage.showEnemy.Checked = show;
+        setPage.exePath.Text = exe;
+        if (cfgW > 0) { Width = cfgW; setPage.numW.Value = cfgW; }
+        if (cfgH > 0) { Height = cfgH; setPage.numH.Value = cfgH; }
+        if (mainX != int.MinValue && mainY != int.MinValue) Location = new Point(mainX, mainY);
+        if (enemyX != int.MinValue && enemyY != int.MinValue) enemyForm.Location = new Point(enemyX, enemyY);
+        enemyForm.Moved = SaveSettings;
+        if (exe.Length > 0)
+        {
+            try { Bridge.ProcName = System.IO.Path.GetFileNameWithoutExtension(exe); } catch { }
+        }
+        setPage.showEnemy.CheckedChanged += (s, e) => SaveSettings();
+        setPage.apply.Click += (s, e) =>
+        {
+            Width = (int)setPage.numW.Value;
+            Height = (int)setPage.numH.Value;
+            SaveSettings();
+        };
+        setPage.browse.Click += (s, e) =>
+        {
+            var dlg = new OpenFileDialog();
+            dlg.Filter = "可执行文件|*.exe";
+            if (dlg.ShowDialog() == DialogResult.OK) setPage.exePath.Text = dlg.FileName;
+        };
+    }
+
+    void SaveSettings()
+    {
+        var path = System.IO.Path.Combine(Application.StartupPath, "hud.ini");
+        try
+        {
+            System.IO.File.WriteAllText(path,
+                "emulator=" + setPage.exePath.Text.Trim() + "\nshowEnemy=" + (setPage.showEnemy.Checked ? "1" : "0") +
+                "\nmainX=" + Location.X + "\nmainY=" + Location.Y +
+                "\nmainW=" + (int)setPage.numW.Value + "\nmainH=" + (int)setPage.numH.Value +
+                "\nenemyX=" + enemyForm.Location.X + "\nenemyY=" + enemyForm.Location.Y + "\n",
+                Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        int keep = activeTab;   // SetTab changes activeTab, so restore the original one
+        SetTab(1);
+        dexPage.Preload();
+        SetTab(keep);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        // keep the opponent window in sync when the HUD is minimized from the taskbar
+        if (enemyForm != null && WindowState == FormWindowState.Minimized) enemyForm.Visible = false;
+    }
+
+    public void MinimizeHud()
+    {
+        enemyForm.Visible = false;
+        WindowState = FormWindowState.Minimized;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == 0x232) SaveSettings();
+    }
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        if (args != null && args.Length > 0 && args[0] == "--dump")
+        {
+            Bridge.dumpMode = true;
+            Bridge.RefreshData();
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine(Bridge.DumpLog.ToString());
+            sb.AppendLine(Bridge.DumpRanges());
+            sb.AppendLine("chosen partyBase=0x" + Bridge.PartyBase.ToString("X"));
+            foreach (var m in Bridge.Party)
+                sb.AppendLine(string.Format("  {0} Lv{1} HP {2}/{3}", Data.MonName(m.Code), m.Level, m.Hp, m.MaxHp));
+            System.IO.File.WriteAllText(System.IO.Path.Combine(Application.StartupPath, "hud_dump.txt"), sb.ToString(), Encoding.UTF8);
+            return;
+        }
+        Application.EnableVisualStyles();
+        AppDomain.CurrentDomain.UnhandledException += (s2, e2) =>
+        {
+            try { System.IO.File.WriteAllText(Application.StartupPath + "\\crash.txt", e2.ExceptionObject.ToString()); } catch { }
+        };
+        try { Application.Run(new Hud()); }
+        catch (Exception ex2)
+        {
+            try { System.IO.File.WriteAllText(Application.StartupPath + "\\crash.txt", ex2.ToString()); } catch { }
+        }
+    }
+}
+
+'''
+
+out = CS
+for k, v in P.items():
+    out = out.replace('__' + k + '__', v)
+io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'HUD2.cs'), 'w', encoding='utf-8-sig', newline='\r\n').write(out)
+print('HUD2.cs written, %d chars' % len(out))
