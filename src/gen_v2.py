@@ -1459,7 +1459,7 @@ class SettingsPanel : PageBase
         }
         showEnemy.Text = "显示对手窗口"; showEnemy.ForeColor = Theme.Text; showEnemy.AutoSize = true;
         showEnemy.Location = new Point(16, 100);
-        chkAi.Text = "AI 抓捕分析（星级 / 最优特性）"; chkAi.ForeColor = Theme.Text; chkAi.AutoSize = true;
+        chkAi.Text = "智能抓捕分析（星级 / 最优特性）"; chkAi.ForeColor = Theme.Text; chkAi.AutoSize = true;
         chkAi.Location = new Point(180, 100);
         var tip = new Label(); tip.ForeColor = Theme.Dim; tip.AutoSize = true; tip.Location = new Point(16, 140);
         tip.Text = "路径留空则自动查找 mGBA。保存后下一次启动生效。";
