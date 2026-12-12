@@ -860,7 +860,8 @@ class PageBase : Panel
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
 
-    public const string Title = "口袋妖怪漆黑的魅影 5.0EX+BW 修复版 HUD v1.0";
+    public const string Title = "口袋妖怪漆黑的魅影 5.0EX+BW 修复版";
+    public const string AppVersion = "__VERSION__";
     public static readonly string[] TabNames = { "队伍", "速查", "设置" };
     public Hud Owner;
     public int ActiveTab;
@@ -890,7 +891,7 @@ class PageBase : Panel
             g.DrawString("口袋妖怪漆黑的魅影 5.0EX+BW 修复版", Theme.FTitle, br, 14, 6);
         float tw = g.MeasureString("口袋妖怪漆黑的魅影 5.0EX+BW 修复版", Theme.FTitle).Width;
         using (var br = new SolidBrush(Color.FromArgb(240, 200, 184)))
-            g.DrawString("HUD v1.0", Theme.FSmall, br, 14 + tw + 6, 9);
+            g.DrawString("HUD v" + AppVersion, Theme.FSmall, br, 14 + tw + 6, 9);
         using (var br = new SolidBrush(Color.FromArgb(240, 200, 184)))
         using (var sfq = new StringFormat())
         {
@@ -1965,5 +1966,7 @@ class Hud : Form
 out = CS
 for k, v in P.items():
     out = out.replace('__' + k + '__', v)
+ver = os.environ.get("HUD_VERSION", "1.3.1")
+out = out.replace("__VERSION__", ver)
 io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'HUD2.cs'), 'w', encoding='utf-8-sig', newline='\r\n').write(out)
 print('HUD2.cs written, %d chars' % len(out))

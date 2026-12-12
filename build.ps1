@@ -29,6 +29,7 @@ Write-Host "[2/5] packing data/payload_v2.json"
 & $py.Source (Join-Path $Src "prep_v2_payload.py")
 if ($LASTEXITCODE -ne 0) { throw "prep_v2_payload.py failed" }
 
+$env:HUD_VERSION = $Version
 Write-Host "[3/5] generating src/HUD2.cs"
 & $py.Source (Join-Path $Src "gen_v2.py")
 if ($LASTEXITCODE -ne 0) { throw "gen_v2.py failed" }
