@@ -308,6 +308,7 @@ class Mon
     public int[] Ev = new int[6], Iv = new int[6];
     public int[] Moves4 = new int[4];
     public uint Pid;
+    public bool Shiny;
 }
 
 static class Bridge
@@ -387,6 +388,8 @@ static class Bridge
         if (code < 1 || code > 0x19B) return false;
         var mm = new Mon();
         mm.Pid = pid; mm.Code = code; mm.Level = lvl; mm.Nature = (int)(pid % 25);
+        // Gen3 shiny: (pidHi ^ pidLo ^ tid ^ sid) < 8
+        mm.Shiny = ((((pid >> 16) ^ (pid & 0xFFFF) ^ (otid & 0xFFFF) ^ (otid >> 16)) & 0xFFFF) < 8);
         mm.AbilSlot = (U16(dec, mp + 6) >> 15) & 1;
         mm.Hp = U16(b, o + 0x56); mm.MaxHp = U16(b, o + 0x58);
         mm.Atk = U16(b, o + 0x5A); mm.Def = U16(b, o + 0x5C);
@@ -980,7 +983,30 @@ class PartyPanel : PageBase
                 int cy = y + 6;
                 float hpLabelX = 0;
                 string nameLine = Data.MonName(m.Code) + "  Lv" + m.Level;
-                g.DrawString(nameLine, Theme.FName, brText, card.X + 10, cy);
+                string nmOnly = Data.MonName(m.Code);
+                string lvOnly = "Lv" + m.Level;
+                float nameEnd;
+                if (m.Shiny)
+                {
+                    using (var bGold = new SolidBrush(Color.FromArgb(214, 150, 30)))
+                        g.DrawString(nmOnly, Theme.FName, bGold, card.X + 10, cy);
+                    float nmW = g.MeasureString(nmOnly, Theme.FName).Width;
+                    var tag = "闪光";
+                    var tagSz = g.MeasureString(tag, Theme.FChip);
+                    var tagRect = new Rectangle((int)(card.X + 10 + nmW + 6), (int)cy + 1,
+                                                (int)tagSz.Width + 10, 17);
+                    Theme.FillRound(g, Color.FromArgb(238, 178, 48), tagRect, 6);
+                    using (var b = new SolidBrush(Color.White))
+                        g.DrawString(tag, Theme.FChip, b, tagRect.X + 5, tagRect.Y + 1);
+                    nameEnd = tagRect.Right + 6;
+                    g.DrawString(lvOnly, Theme.FName, brText, nameEnd, cy);
+                    nameEnd += g.MeasureString(lvOnly, Theme.FName).Width;
+                }
+                else
+                {
+                    g.DrawString(nameLine, Theme.FName, brText, card.X + 10, cy);
+                    nameEnd = card.X + 10 + g.MeasureString(nameLine, Theme.FName).Width;
+                }
                 string hpTxt = m.Hp + "/" + m.MaxHp;
                 float hpTxtW = g.MeasureString(hpTxt, Theme.FSmall).Width;
                 float hpRight = card.Right - 14;
@@ -997,10 +1023,9 @@ class PartyPanel : PageBase
                 string badge = Bridge.MatchupBadge(m, out mult, out kind);
                 if (badge.Length > 0)
                 {
-                    float nw = g.MeasureString(nameLine, Theme.FName).Width;
                     string txt = badge + Bridge.MultText(mult);
                     var sz = g.MeasureString(txt, Theme.FChip);
-                    var chip = new Rectangle((int)(card.X + 10 + nw + 8), cy + 1, (int)sz.Width + 10, 17);
+                    var chip = new Rectangle((int)(nameEnd + 8), cy + 1, (int)sz.Width + 10, 17);
                     Theme.FillRound(g, Bridge.BadgeColor(kind), chip, 6);
                     using (var b = new SolidBrush(Color.White))
                         g.DrawString(txt, Theme.FChip, b, chip.X + 5, chip.Y + 1);
@@ -1148,8 +1173,18 @@ class EnemyForm : Form
 
         using (var b = new SolidBrush(Color.FromArgb(255, 235, 222)))
             g.DrawString("对手", Theme.FTitle, b, 12, 5);
-        using (var b = new SolidBrush(Color.White))
+        using (var b = new SolidBrush(en.Shiny ? Color.FromArgb(255, 214, 90) : Color.White))
             g.DrawString(Data.MonName(en.Code) + "  Lv" + en.Level, Theme.FName, b, 50, 4);
+        if (en.Shiny)
+        {
+            float nwx = 50 + g.MeasureString(Data.MonName(en.Code) + "  Lv" + en.Level, Theme.FName).Width + 6;
+            string tag0 = "闪光";
+            var sz0 = g.MeasureString(tag0, Theme.FChip);
+            var rect0 = new Rectangle((int)nwx, 4, (int)sz0.Width + 10, 16);
+            Theme.FillRound(g, Color.FromArgb(238, 178, 48), rect0, 6);
+            using (var bb = new SolidBrush(Color.FromArgb(90, 30, 10)))
+                g.DrawString(tag0, Theme.FChip, bb, rect0.X + 5, rect0.Y + 1);
+        }
         {
             var track = new Rectangle(Width - 132, 10, 90, 9);
             Theme.FillRound(g, Color.FromArgb(120, 40, 26), track, 4);
