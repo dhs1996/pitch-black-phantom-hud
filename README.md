@@ -6,8 +6,6 @@
 
 不修改游戏、不写内存、不需要模拟器插件。
 
-<img src="docs/screenshot-party.png" width="600" alt="队伍页">
-
 ## 功能
 
 **队伍页**
@@ -30,8 +28,6 @@
 **设置页**
 
 - 模拟器路径、对手窗口开关、HUD 宽高
-
-<img src="docs/screenshot-dex.png" width="600" alt="速查页">
 
 ## 使用
 

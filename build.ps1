@@ -49,13 +49,6 @@ Copy-Item (Join-Path $Root "LICENSE") $stage
 Copy-Item (Join-Path $Root "CHANGELOG.md") $stage
 Copy-Item (Join-Path $Tools "launcher.bat") (Join-Path $stage "Start HUD.bat")
 
-$shots = Get-ChildItem (Join-Path $Root "docs") -Filter "screenshot-*.png" -ErrorAction SilentlyContinue
-if ($shots) {
-    $shotDir = Join-Path $stage "docs"
-    New-Item -ItemType Directory -Force -Path $shotDir | Out-Null
-    $shots | Copy-Item -Destination $shotDir
-}
-
 $zip = Join-Path $Dist ("pitch-black-phantom-hud-v{0}-win-x64.zip" -f $Version)
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
