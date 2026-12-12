@@ -1732,7 +1732,11 @@ class Hud : Form
         battleX = px; battleY = py;
         enemyForm.Visible = setPage.showEnemy.Checked;
         if (enemyForm.Visible && !enemyForm.IsDisposed && enemyX == int.MinValue)
+        {
             enemyForm.Location = new Point(Location.X, Location.Y + Height + 8);
+            enemyX = enemyForm.Location.X;
+            enemyY = enemyForm.Location.Y;
+        }
     }
 
     static bool Diff(byte[] a, byte[] b)
