@@ -1106,6 +1106,20 @@ class EnemyForm : Form
         DoubleBuffered = true;
     }
     public Action Moved;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        // start a native window move; works regardless of hit-testing quirks
+        ReleaseCapture();
+        SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+    }
+
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
