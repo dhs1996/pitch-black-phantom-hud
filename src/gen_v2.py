@@ -260,6 +260,8 @@ static class Data
         }
         return string.Join("、", parts.ToArray());
     }
+    public static bool ShowAi = true;   // 设置页「AI 抓捕分析」开关
+
     public static readonly Dictionary<string, int> AbilPts = new Dictionary<string, int>
     {
         { "威吓", 10 }, { "浮游", 10 }, { "大力士", 10 }, { "瑜伽之力", 10 }, { "加速", 10 },
@@ -1030,7 +1032,7 @@ class PartyPanel : PageBase
                     g.DrawString(abilTxt, Theme.FSmall, brDim,
                         new RectangleF(abilX, cy + 1, Math.Max(30, itemX - abilX - 8), 16), sf2);
                 }
-                if (Data.IsBestAbility(m.Code, Data.AbilName(m.Code, m.AbilSlot)))
+                if (Data.ShowAi && Data.IsBestAbility(m.Code, Data.AbilName(m.Code, m.AbilSlot)))
                 {
                     float bx = abilX + g.MeasureString(abilTxt, Theme.FSmall).Width - 1f;
                     if (bx + 44 < itemX)
@@ -1039,10 +1041,13 @@ class PartyPanel : PageBase
                             g.DrawString("(最优)", Theme.FSmall, b, bx, cy + 1);
                     }
                 }
-                Theme.DrawStars(g, starX, cy, st);
-                float stX = starX + starCell * 5f + 3;
-                using (var b = new SolidBrush(Theme.Dim))
-                    g.DrawString(stTxt, Theme.FSmall, b, stX, cy + 1);
+                if (Data.ShowAi)
+                {
+                    Theme.DrawStars(g, starX, cy, st);
+                    float stX = starX + starCell * 5f + 3;
+                    using (var b = new SolidBrush(Theme.Dim))
+                        g.DrawString(stTxt, Theme.FSmall, b, stX, cy + 1);
+                }
 
                 cy += 22;
 
@@ -1159,20 +1164,21 @@ class EnemyForm : Form
             float abilX2 = tx + 6;
             float starX2 = Width - 240;
             g.DrawString(abilTxt2, Theme.FSmall, brDim, abilX2, cy + 1);
-            if (Data.IsBestAbility(en.Code, Data.AbilName(en.Code, en.AbilSlot)))
+            if (Data.ShowAi && Data.IsBestAbility(en.Code, Data.AbilName(en.Code, en.AbilSlot)))
             {
                 float bx2 = abilX2 + g.MeasureString(abilTxt2, Theme.FSmall).Width - 1f;
                 using (var b = new SolidBrush(Theme.Good))
                     g.DrawString("(最优)", Theme.FSmall, b, bx2, cy + 1);
             }
-            int score2 = Data.Score(en.Code, Data.AbilName(en.Code, en.AbilSlot));
-            double st2 = Math.Max(0.5, Math.Min(5.0, score2 / 20.0));
-            float sw2 = Theme.DrawStars(g, starX2, cy, st2);
-            using (var b = new SolidBrush(Theme.Dim))
-                Theme.DrawStars(g, starX2, cy, st2);
-            string stTxt2 = "(" + st2.ToString("0.0") + ")";
-            using (var b = new SolidBrush(Theme.Dim))
-                g.DrawString(stTxt2, Theme.FSmall, b, starX2 + sw2 + 3, cy + 1);
+            if (Data.ShowAi)
+            {
+                int score2 = Data.Score(en.Code, Data.AbilName(en.Code, en.AbilSlot));
+                double st2 = Math.Max(0.5, Math.Min(5.0, score2 / 20.0));
+                float sw2 = Theme.DrawStars(g, starX2, cy, st2);
+                string stTxt2 = "(" + st2.ToString("0.0") + ")";
+                using (var b = new SolidBrush(Theme.Dim))
+                    g.DrawString(stTxt2, Theme.FSmall, b, starX2 + sw2 + 3, cy + 1);
+            }
 
             cy += 21;
 
@@ -1435,6 +1441,7 @@ class SettingsPanel : PageBase
     public readonly TextBox offParty = new TextBox(), offEnemy = new TextBox(),
                             offLevel = new TextBox(), offPos = new TextBox();
     public readonly Button btnSaveAs = new Button();
+    public readonly CheckBox chkAi = new CheckBox();
 
     public SettingsPanel()
     {
@@ -1452,6 +1459,8 @@ class SettingsPanel : PageBase
         }
         showEnemy.Text = "显示对手窗口"; showEnemy.ForeColor = Theme.Text; showEnemy.AutoSize = true;
         showEnemy.Location = new Point(16, 100);
+        chkAi.Text = "AI 抓捕分析（星级 / 最优特性）"; chkAi.ForeColor = Theme.Text; chkAi.AutoSize = true;
+        chkAi.Location = new Point(180, 100);
         var tip = new Label(); tip.ForeColor = Theme.Dim; tip.AutoSize = true; tip.Location = new Point(16, 140);
         tip.Text = "路径留空则自动查找 mGBA。保存后下一次启动生效。";
 
@@ -1494,6 +1503,7 @@ class SettingsPanel : PageBase
         lblHint.Location = new Point(300, 180);
         lblHint.Text = "改完点「保存设置」立即生效";
         Controls.Add(lbl1); Controls.Add(exePath); Controls.Add(browse); Controls.Add(apply); Controls.Add(showEnemy); Controls.Add(tip);
+        Controls.Add(chkAi);
         Controls.Add(lblW); Controls.Add(numW); Controls.Add(lblH); Controls.Add(numH); Controls.Add(lblHint);
         foreach (Control c in Controls) c.Top += 26;
         apply.Top = 302;
@@ -1664,6 +1674,7 @@ class Hud : Form
     {
         var path = System.IO.Path.Combine(Application.StartupPath, "hud.ini");
         bool show = true;
+        bool aiOn = true;
         string exe = "";
         int cfgW = 0, cfgH = 0;
         var names = new List<string>();
@@ -1677,6 +1688,7 @@ class Hud : Form
                     if (i <= 0) continue;
                     string k = ln.Substring(0, i).Trim(), v = ln.Substring(i + 1).Trim();
                     if (k == "showEnemy") show = v == "1";
+                    if (k == "aiAnalysis") aiOn = v != "0";
                     if (k == "emulator") exe = v;
                     int iv;
                     if (k == "mainX" && int.TryParse(v, out iv)) mainX = iv;
@@ -1733,6 +1745,8 @@ class Hud : Form
         loadingSettings = false;
 
         setPage.showEnemy.Checked = show;
+        setPage.chkAi.Checked = aiOn;
+        Data.ShowAi = aiOn;
         setPage.exePath.Text = exe;
         if (cfgW > 0) { Width = cfgW; setPage.numW.Value = cfgW; }
         if (cfgH > 0) { Height = cfgH; setPage.numH.Value = cfgH; }
@@ -1746,6 +1760,7 @@ class Hud : Form
         ShowProfile(activeProfile);
 
         setPage.showEnemy.CheckedChanged += (s2, e2) => SaveSettings();
+        setPage.chkAi.CheckedChanged += (s2, e2) => { Data.ShowAi = setPage.chkAi.Checked; SaveSettings(); };
         setPage.cboProfile.SelectedIndexChanged += (s2, e2) =>
         {
             if (loadingSettings) return;
@@ -1801,6 +1816,7 @@ class Hud : Form
             var sb = new StringBuilder();
             sb.AppendLine("emulator=" + setPage.exePath.Text.Trim());
             sb.AppendLine("showEnemy=" + (setPage.showEnemy.Checked ? "1" : "0"));
+            sb.AppendLine("aiAnalysis=" + (setPage.chkAi.Checked ? "1" : "0"));
             sb.AppendLine("mainX=" + Location.X);
             sb.AppendLine("mainY=" + Location.Y);
             sb.AppendLine("mainW=" + (int)setPage.numW.Value);
