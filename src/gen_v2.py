@@ -260,7 +260,7 @@ static class Data
         }
         return string.Join("、", parts.ToArray());
     }
-    public static bool ShowAi = true;   // 设置页「AI 抓捕分析」开关
+    public static bool ShowAi;   // 设置页「智能抓捕分析」开关，默认关
 
     public static readonly Dictionary<string, int> AbilPts = new Dictionary<string, int>
     {
@@ -1320,9 +1320,7 @@ class DexPanel : PageBase
         list.Location = new Point(0, 102); list.Width = 700; list.Height = 540;
         list.View = View.Details; list.FullRowSelect = true;
         list.BackColor = Theme.Card; list.ForeColor = Theme.Text; list.GridLines = false;
-        list.Columns.Add("星", 44); list.Columns.Add("名称", 100); list.Columns.Add("属性", 80);
-        list.Columns.Add("努力值", 90); list.Columns.Add("出现地点", 250); list.Columns.Add("推荐培养", 100);
-        list.Columns.Add("上限", 46);
+        SetupColumns();
         Controls.Add(list); Controls.Add(bar);
 
         fillTimer.Interval = 16;
@@ -1346,14 +1344,16 @@ class DexPanel : PageBase
             {
                 c.Width = Width; c.Left = 0; c.Height = Math.Max(80, Height - 102);
                 var lv = (ListView)c;
-                if (lv.Columns.Count == 7)
-                {
-                    int fixedW = 44 + 100 + 80 + 90 + 100 + 46;
-                    int locW = Math.Max(120, Width - fixedW - 24);
-                    lv.Columns[0].Width = 44; lv.Columns[1].Width = 100; lv.Columns[2].Width = 80;
-                    lv.Columns[3].Width = 90; lv.Columns[4].Width = locW;
-                    lv.Columns[5].Width = 100; lv.Columns[6].Width = 46;
-                }
+                int fixedW = (Data.ShowAi ? 44 : 0) + 100 + 80 + 90 + 100 + 46;
+                int locW = Math.Max(120, Width - fixedW - 24);
+                int ci = 0;
+                if (Data.ShowAi) lv.Columns[ci++].Width = 44;
+                lv.Columns[ci++].Width = 100;
+                lv.Columns[ci++].Width = 80;
+                lv.Columns[ci++].Width = 90;
+                lv.Columns[ci++].Width = locW;
+                lv.Columns[ci++].Width = 100;
+                lv.Columns[ci++].Width = 46;
             }
         }
     }
@@ -1393,6 +1393,32 @@ class DexPanel : PageBase
         if (pendingIndex < pending.Count) fillTimer.Start();
     }
 
+    public void SetupColumns()
+    {
+        list.Columns.Clear();
+        if (Data.ShowAi) list.Columns.Add("星", 44);
+        list.Columns.Add("名称", 100); list.Columns.Add("属性", 80);
+        list.Columns.Add("努力值", 90); list.Columns.Add("出现地点", 250); list.Columns.Add("推荐培养", 100);
+        list.Columns.Add("上限", 46);
+    }
+
+    ListViewItem MakeRow(string[] row)
+    {
+        int rcode = -1;
+        if (row.Length >= 9) int.TryParse(row[8], out rcode);
+        string star = Data.DexStarValue(rcode, row[0]).ToString("0.0");
+        string[] cells = Data.ShowAi
+            ? new[] { star, row[1], row[2], row[3], row[4], row[5], row[6] }
+            : new[] { row[1], row[2], row[3], row[4], row[5], row[6] };
+        return new ListViewItem(cells);
+    }
+
+    public void ApplyAiVisibility()
+    {
+        SetupColumns();
+        Fill();
+    }
+
     public void Preload()
     {
         CreateControl();
@@ -1415,9 +1441,7 @@ class DexPanel : PageBase
         {
             if (!Match(row, q, ty, ev, map, minStar)) continue;
             {
-                int rcode = -1;
-                if (row.Length >= 9) int.TryParse(row[8], out rcode);
-                list.Items.Add(new ListViewItem(new[] { Data.DexStarValue(rcode, row[0]).ToString("0.0"), row[1], row[2], row[3], row[4], row[5], row[6] }));
+                list.Items.Add(MakeRow(row));
             }
         }
         list.EndUpdate();
@@ -1432,9 +1456,7 @@ class DexPanel : PageBase
         while (pendingIndex < pending.Count && n < 60)
         {
             var row = pending[pendingIndex++];
-            int rcode = -1;
-                if (row.Length >= 9) int.TryParse(row[8], out rcode);
-                list.Items.Add(new ListViewItem(new[] { Data.DexStarValue(rcode, row[0]).ToString("0.0"), row[1], row[2], row[3], row[4], row[5], row[6] }));
+            list.Items.Add(MakeRow(row));
             n++;
         }
         list.EndUpdate();
@@ -1688,7 +1710,7 @@ class Hud : Form
     {
         var path = System.IO.Path.Combine(Application.StartupPath, "hud.ini");
         bool show = true;
-        bool aiOn = true;
+        bool aiOn = false;
         string exe = "";
         int cfgW = 0, cfgH = 0;
         var names = new List<string>();
@@ -1774,7 +1796,7 @@ class Hud : Form
         ShowProfile(activeProfile);
 
         setPage.showEnemy.CheckedChanged += (s2, e2) => SaveSettings();
-        setPage.chkAi.CheckedChanged += (s2, e2) => { Data.ShowAi = setPage.chkAi.Checked; SaveSettings(); };
+        setPage.chkAi.CheckedChanged += (s2, e2) => { Data.ShowAi = setPage.chkAi.Checked; dexPage.ApplyAiVisibility(); SaveSettings(); };
         setPage.cboProfile.SelectedIndexChanged += (s2, e2) =>
         {
             if (loadingSettings) return;
