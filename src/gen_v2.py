@@ -1496,7 +1496,7 @@ class SettingsPanel : PageBase
         Controls.Add(lbl1); Controls.Add(exePath); Controls.Add(browse); Controls.Add(apply); Controls.Add(showEnemy); Controls.Add(tip);
         Controls.Add(lblW); Controls.Add(numW); Controls.Add(lblH); Controls.Add(numH); Controls.Add(lblHint);
         foreach (Control c in Controls) c.Top += 26;
-        apply.Top = 286;
+        apply.Top = 302;
     }
 
     protected override void OnPaint(PaintEventArgs e)
