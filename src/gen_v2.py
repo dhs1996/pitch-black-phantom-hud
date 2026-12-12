@@ -332,6 +332,12 @@ static class Bridge
     public static List<Mon> Party = new List<Mon>();
     public static Mon Enemy;
     public static string Status = "";
+
+    // memory offsets, configurable per ROM version (see the settings page)
+    public static int OffParty = 0x244EC;   // gPlayerParty relative to the EWRAM allocation base
+    public static int OffEnemy = 0x258;     // gEnemyParty relative to the party
+    public static int OffLevel = 0x54;      // level byte inside a 100-byte record
+    public static int OffPos = 0x12E74;     // gObjectEvents[0] coords relative to the party
     public static bool FightActive;
     public static string ProcName = "mGBA";
 
@@ -358,7 +364,7 @@ static class Bridge
         uint pid = U32(b, o), otid = U32(b, o + 4);
         if (pid == 0 && otid == 0) return false;
         if ((b[o + 0x13] & 0x02) == 0) return false;
-        int lvl = b[o + 0x54];
+        int lvl = b[o + OffLevel];
         if (lvl < 1 || lvl > 100) return false;
         uint key = pid ^ otid;
         var dec = new byte[48];
@@ -522,7 +528,7 @@ static class Bridge
                     MarkSaveBuffer(buf, n, baseAddr + off);
                     for (int i = 0; i + 100 <= n; i += 4)
                     {
-                        if (buf[i + 0x54] < 1 || buf[i + 0x54] > 100) continue;
+                        if (buf[i + OffLevel] < 1 || buf[i + OffLevel] > 100) continue;
                         if (buf[i + 0x55] != 0xFF) continue;
                         if (buf[i + 0x50] != 0 || buf[i + 0x51] != 0 || buf[i + 0x52] != 0 || buf[i + 0x53] != 0) continue;
                         Mon t;
@@ -535,7 +541,7 @@ static class Bridge
                         if (InSaveRange(cand)) continue;
                         // gPlayerParty is at EWRAM base + 0x244EC: require the candidate to sit
                         // exactly there inside its own allocation (rejects .sav echoes and mirrors).
-                        if (cand - AllocationBaseOf(cand) != 0x244EC) continue;
+                        if (cand - AllocationBaseOf(cand) != OffParty) continue;
                         if (savePids != null && savePids.Contains(t.Pid)) sc -= 60; else sc += 10;
                         if (sc > bestScore) { bestScore = sc; best = cand; }
                         if (dumpMode) DumpCand(cand, sc, t.Code, t.Level, t.Hp, t.MaxHp);
@@ -634,11 +640,19 @@ static class Bridge
 
     public static byte[] EnemyRaw;
 
+    public static void ApplyOffsets(int party, int enemy, int level, int pos)
+    {
+        OffParty = party; OffEnemy = enemy; OffLevel = level; OffPos = pos;
+        PartyBase = -1;
+        Party = new List<Mon>();
+        Enemy = null; EnemyRaw = null;
+    }
+
     public static void RefreshEnemy()
     {
         if (PartyBase < 0) return;
         var probe = new byte[100];
-        if (!ReadBytes(PartyBase + 0x258, probe, 100)) { Enemy = null; EnemyRaw = null; return; }
+        if (!ReadBytes(PartyBase + OffEnemy, probe, 100)) { Enemy = null; EnemyRaw = null; return; }
         Mon m;
         if (!ParseMon(probe, 0, out m)) { Enemy = null; EnemyRaw = null; return; }
         Enemy = m;
@@ -650,7 +664,7 @@ static class Bridge
         x = y = -1;
         if (PartyBase <= 0) return false;
         var b = new byte[4];
-        if (!ReadBytes(PartyBase + 0x12E74, b, 4)) return false;
+        if (!ReadBytes(PartyBase + OffPos, b, 4)) return false;
         x = b[0] | (b[1] << 8);
         y = b[2] | (b[3] << 8);
         return true;
@@ -1416,6 +1430,11 @@ class SettingsPanel : PageBase
     public readonly Button apply = new Button();
     public readonly NumericUpDown numW = new NumericUpDown();
     public readonly NumericUpDown numH = new NumericUpDown();
+    public readonly ComboBox cboProfile = new ComboBox();
+    public readonly TextBox txtProfileName = new TextBox();
+    public readonly TextBox offParty = new TextBox(), offEnemy = new TextBox(),
+                            offLevel = new TextBox(), offPos = new TextBox();
+    public readonly Button btnSaveAs = new Button();
 
     public SettingsPanel()
     {
@@ -1436,6 +1455,31 @@ class SettingsPanel : PageBase
         var tip = new Label(); tip.ForeColor = Theme.Dim; tip.AutoSize = true; tip.Location = new Point(16, 140);
         tip.Text = "路径留空则自动查找 mGBA。保存后下一次启动生效。";
 
+        var lblOff = new Label(); lblOff.Text = "版本偏移（十六进制）"; lblOff.ForeColor = Theme.Text;
+        lblOff.AutoSize = true; lblOff.Location = new Point(18, 214);
+        cboProfile.Location = new Point(150, 210); cboProfile.Width = 160;
+        cboProfile.DropDownStyle = ComboBoxStyle.DropDownList;
+        txtProfileName.Location = new Point(320, 210); txtProfileName.Width = 110;
+        txtProfileName.BackColor = Color.White;
+        btnSaveAs.Text = "另存为"; btnSaveAs.Location = new Point(436, 209); btnSaveAs.Width = 66;
+        btnSaveAs.FlatStyle = FlatStyle.Flat; btnSaveAs.BackColor = Theme.Panel; btnSaveAs.ForeColor = Color.White;
+        btnSaveAs.FlatAppearance.BorderColor = Theme.Line;
+        foreach (var tb in new[] { offParty, offEnemy, offLevel, offPos })
+        {
+            tb.Width = 78; tb.BackColor = Color.White; tb.BorderStyle = BorderStyle.FixedSingle;
+        }
+        offParty.Location = new Point(88, 242); offEnemy.Location = new Point(206, 242);
+        offLevel.Location = new Point(324, 242); offPos.Location = new Point(442, 242);
+        Label lo;
+        lo = new Label(); lo.Text = "队伍"; lo.AutoSize = true; lo.ForeColor = Theme.Dim; lo.Location = new Point(56, 245);
+        var lo2 = new Label(); lo2.Text = "敌方"; lo2.AutoSize = true; lo2.ForeColor = Theme.Dim; lo2.Location = new Point(174, 245);
+        var lo3 = new Label(); lo3.Text = "等级"; lo3.AutoSize = true; lo3.ForeColor = Theme.Dim; lo3.Location = new Point(292, 245);
+        var lo4 = new Label(); lo4.Text = "坐标"; lo4.AutoSize = true; lo4.ForeColor = Theme.Dim; lo4.Location = new Point(410, 245);
+        Controls.Add(lblOff); Controls.Add(cboProfile); Controls.Add(txtProfileName);
+        Controls.Add(btnSaveAs);
+        Controls.Add(offParty); Controls.Add(offEnemy); Controls.Add(offLevel); Controls.Add(offPos);
+        Controls.Add(lo); Controls.Add(lo2); Controls.Add(lo3); Controls.Add(lo4);
+
         var lblW = new Label(); lblW.Text = "宽度"; lblW.ForeColor = Theme.Dim; lblW.AutoSize = true;
         lblW.Location = new Point(16, 180);
         numW.Location = new Point(60, 176); numW.Width = 80;
@@ -1452,6 +1496,7 @@ class SettingsPanel : PageBase
         Controls.Add(lbl1); Controls.Add(exePath); Controls.Add(browse); Controls.Add(apply); Controls.Add(showEnemy); Controls.Add(tip);
         Controls.Add(lblW); Controls.Add(numW); Controls.Add(lblH); Controls.Add(numH); Controls.Add(lblHint);
         foreach (Control c in Controls) c.Top += 26;
+        apply.Top = 286;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1473,6 +1518,12 @@ class Hud : Form
     byte[] enemySnap = new byte[0];
     uint hiddenPid;
     bool snapInit;
+
+    const string DefProfile = "默认（5.0EX+BW 修复版）";
+    readonly Dictionary<string, int[]> profiles = new Dictionary<string, int[]>();
+    readonly List<string> profileOrder = new List<string>();
+    string activeProfile = DefProfile;
+    bool loadingSettings;
     int mainX = int.MinValue, mainY = int.MinValue, enemyX = int.MinValue, enemyY = int.MinValue;
 
     public Hud()
@@ -1582,12 +1633,41 @@ class Hud : Form
         return false;
     }
 
+    static bool ParseHexInt(string s, out int v)
+    {
+        v = 0;
+        if (s == null) return false;
+        s = s.Trim();
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s.Substring(2);
+        try { v = int.Parse(s, System.Globalization.NumberStyles.HexNumber); return true; }
+        catch { return false; }
+    }
+
+    static string Hex(int v) { return "0x" + v.ToString("X"); }
+
+    void ShowProfile(string name)
+    {
+        int[] v;
+        if (!profiles.TryGetValue(name, out v)) return;
+        loadingSettings = true;
+        setPage.offParty.Text = Hex(v[0]);
+        setPage.offEnemy.Text = Hex(v[1]);
+        setPage.offLevel.Text = Hex(v[2]);
+        setPage.offPos.Text = Hex(v[3]);
+        setPage.txtProfileName.Text = name;
+        loadingSettings = false;
+        activeProfile = name;
+        Bridge.ApplyOffsets(v[0], v[1], v[2], v[3]);
+    }
+
     void LoadSettings()
     {
         var path = System.IO.Path.Combine(Application.StartupPath, "hud.ini");
         bool show = true;
         string exe = "";
         int cfgW = 0, cfgH = 0;
+        var names = new List<string>();
+        var raw = new Dictionary<string, int[]>();
         try
         {
             if (System.IO.File.Exists(path))
@@ -1605,9 +1685,53 @@ class Hud : Form
                     if (k == "enemyY" && int.TryParse(v, out iv)) enemyY = iv;
                     if (k == "mainW" && int.TryParse(v, out iv)) cfgW = iv;
                     if (k == "mainH" && int.TryParse(v, out iv)) cfgH = iv;
+                    if (k == "profileActive") activeProfile = v;
+                    if (k == "profiles")
+                    {
+                        foreach (var n in v.Split(';'))
+                            if (n.Trim().Length > 0 && !names.Contains(n.Trim())) names.Add(n.Trim());
+                        continue;
+                    }
+                    if (k.StartsWith("profile.", StringComparison.Ordinal))
+                    {
+                        string rest = k.Substring(8);
+                        int dot = rest.LastIndexOf('.');
+                        if (dot <= 0) continue;
+                        string pname = rest.Substring(0, dot), field = rest.Substring(dot + 1);
+                        int hv;
+                        if (!ParseHexInt(v, out hv)) continue;
+                        int[] arr;
+                        if (!raw.TryGetValue(pname, out arr)) { arr = new int[4]; raw[pname] = arr; }
+                        if (field == "party") arr[0] = hv;
+                        if (field == "enemy") arr[1] = hv;
+                        if (field == "level") arr[2] = hv;
+                        if (field == "pos") arr[3] = hv;
+                    }
                 }
         }
         catch { }
+
+        profiles.Clear();
+        profileOrder.Clear();
+        if (!names.Contains(DefProfile)) names.Insert(0, DefProfile);
+
+        foreach (var n in names)
+        {
+            int[] v;
+            if (!raw.TryGetValue(n, out v)) v = new int[] { 0x244EC, 0x258, 0x54, 0x12E74 };
+            if (n == DefProfile && v[0] == 0 && v[1] == 0) v = new int[] { 0x244EC, 0x258, 0x54, 0x12E74 };
+            profiles[n] = v;
+            profileOrder.Add(n);
+        }
+        if (!profiles.ContainsKey(activeProfile)) activeProfile = DefProfile;
+
+        loadingSettings = true;
+        setPage.cboProfile.Items.Clear();
+        foreach (var n in profileOrder) setPage.cboProfile.Items.Add(n);
+        setPage.cboProfile.SelectedItem = activeProfile;
+        if (setPage.cboProfile.SelectedIndex < 0) setPage.cboProfile.SelectedIndex = 0;
+        loadingSettings = false;
+
         setPage.showEnemy.Checked = show;
         setPage.exePath.Text = exe;
         if (cfgW > 0) { Width = cfgW; setPage.numW.Value = cfgW; }
@@ -1619,14 +1743,49 @@ class Hud : Form
         {
             try { Bridge.ProcName = System.IO.Path.GetFileNameWithoutExtension(exe); } catch { }
         }
-        setPage.showEnemy.CheckedChanged += (s, e) => SaveSettings();
-        setPage.apply.Click += (s, e) =>
+        ShowProfile(activeProfile);
+
+        setPage.showEnemy.CheckedChanged += (s2, e2) => SaveSettings();
+        setPage.cboProfile.SelectedIndexChanged += (s2, e2) =>
+        {
+            if (loadingSettings) return;
+            string n = setPage.cboProfile.SelectedItem as string;
+            if (n != null) ShowProfile(n);
+        };
+        setPage.btnSaveAs.Click += (s2, e2) =>
+        {
+            string n = setPage.txtProfileName.Text.Trim();
+            if (n.Length == 0) n = "配置" + (profileOrder.Count + 1);
+            int a, b2, c2, d2;
+            if (!ParseHexInt(setPage.offParty.Text, out a)) return;
+            if (!ParseHexInt(setPage.offEnemy.Text, out b2)) return;
+            if (!ParseHexInt(setPage.offLevel.Text, out c2)) return;
+            if (!ParseHexInt(setPage.offPos.Text, out d2)) return;
+            profiles[n] = new int[] { a, b2, c2, d2 };
+            if (!profileOrder.Contains(n)) profileOrder.Add(n);
+            loadingSettings = true;
+            setPage.cboProfile.Items.Clear();
+            foreach (var item in profileOrder) setPage.cboProfile.Items.Add(item);
+            setPage.cboProfile.SelectedItem = n;
+            loadingSettings = false;
+            activeProfile = n;
+            Bridge.ApplyOffsets(a, b2, c2, d2);
+            SaveSettings();
+        };
+        setPage.apply.Click += (s2, e2) =>
         {
             Width = (int)setPage.numW.Value;
             Height = (int)setPage.numH.Value;
+            int a, b2, c2, d2;
+            if (ParseHexInt(setPage.offParty.Text, out a) && ParseHexInt(setPage.offEnemy.Text, out b2) &&
+                ParseHexInt(setPage.offLevel.Text, out c2) && ParseHexInt(setPage.offPos.Text, out d2))
+            {
+                profiles[activeProfile] = new int[] { a, b2, c2, d2 };
+                Bridge.ApplyOffsets(a, b2, c2, d2);
+            }
             SaveSettings();
         };
-        setPage.browse.Click += (s, e) =>
+        setPage.browse.Click += (s2, e2) =>
         {
             var dlg = new OpenFileDialog();
             dlg.Filter = "可执行文件|*.exe";
@@ -1639,12 +1798,25 @@ class Hud : Form
         var path = System.IO.Path.Combine(Application.StartupPath, "hud.ini");
         try
         {
-            System.IO.File.WriteAllText(path,
-                "emulator=" + setPage.exePath.Text.Trim() + "\nshowEnemy=" + (setPage.showEnemy.Checked ? "1" : "0") +
-                "\nmainX=" + Location.X + "\nmainY=" + Location.Y +
-                "\nmainW=" + (int)setPage.numW.Value + "\nmainH=" + (int)setPage.numH.Value +
-                "\nenemyX=" + enemyForm.Location.X + "\nenemyY=" + enemyForm.Location.Y + "\n",
-                Encoding.UTF8);
+            var sb = new StringBuilder();
+            sb.AppendLine("emulator=" + setPage.exePath.Text.Trim());
+            sb.AppendLine("showEnemy=" + (setPage.showEnemy.Checked ? "1" : "0"));
+            sb.AppendLine("mainX=" + Location.X);
+            sb.AppendLine("mainY=" + Location.Y);
+            sb.AppendLine("mainW=" + (int)setPage.numW.Value);
+            sb.AppendLine("mainH=" + (int)setPage.numH.Value);
+            sb.AppendLine("enemyX=" + enemyForm.Location.X);
+            sb.AppendLine("enemyY=" + enemyForm.Location.Y);
+            sb.AppendLine("profiles=" + string.Join(";", profileOrder.ToArray()));
+            sb.AppendLine("profileActive=" + activeProfile);
+            foreach (var kv in profiles)
+            {
+                sb.AppendLine("profile." + kv.Key + ".party=" + Hex(kv.Value[0]));
+                sb.AppendLine("profile." + kv.Key + ".enemy=" + Hex(kv.Value[1]));
+                sb.AppendLine("profile." + kv.Key + ".level=" + Hex(kv.Value[2]));
+                sb.AppendLine("profile." + kv.Key + ".pos=" + Hex(kv.Value[3]));
+            }
+            System.IO.File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
         }
         catch { }
     }
