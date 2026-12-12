@@ -261,6 +261,7 @@ static class Data
         return string.Join("、", parts.ToArray());
     }
     public static bool ShowAi;   // 设置页「智能抓捕分析」开关，默认关
+    public static bool ShowEnemyItem = true;   // 设置页「显示对手携带物品」开关
 
     public static readonly Dictionary<string, int> AbilPts = new Dictionary<string, int>
     {
@@ -1214,10 +1215,20 @@ class EnemyForm : Form
             g.DrawString("抵抗 " + (resist.Length > 0 ? resist : "无"), Theme.FSmall, brDim, card.X + 190, cy);
             cy += 19;
 
-            g.DrawString("携带 " + Data.ItemLabel(en.Item), Theme.FSmall, brDim, card.X + 10, cy);
             string dl = Data.DropLabel(en.Code);
+            string dropTxt2 = "掉落 " + (dl.Length > 0 ? dl : "无");
             using (var b = new SolidBrush(Color.FromArgb(176, 96, 20)))
-                g.DrawString("掉落 " + (dl.Length > 0 ? dl : "无"), Theme.FSmall, b, card.X + 190, cy);
+            {
+                if (Data.ShowEnemyItem)
+                {
+                    g.DrawString("携带 " + Data.ItemLabel(en.Item), Theme.FSmall, brDim, card.X + 10, cy);
+                    g.DrawString(dropTxt2, Theme.FSmall, b, card.X + 190, cy);
+                }
+                else
+                {
+                    g.DrawString(dropTxt2, Theme.FSmall, b, card.X + 10, cy);
+                }
+            }
             cy += 19;
 
             g.DrawString("击败可得 ", Theme.FSmall, brDim, card.X + 10, cy);
@@ -1478,6 +1489,7 @@ class SettingsPanel : PageBase
                             offLevel = new TextBox(), offPos = new TextBox();
     public readonly Button btnSaveAs = new Button();
     public readonly CheckBox chkAi = new CheckBox();
+    public readonly CheckBox chkItem = new CheckBox();
 
     public SettingsPanel()
     {
@@ -1496,7 +1508,9 @@ class SettingsPanel : PageBase
         showEnemy.Text = "显示对手窗口"; showEnemy.ForeColor = Theme.Text; showEnemy.AutoSize = true;
         showEnemy.Location = new Point(16, 100);
         chkAi.Text = "智能抓捕分析（星级 / 最优特性）"; chkAi.ForeColor = Theme.Text; chkAi.AutoSize = true;
-        chkAi.Location = new Point(180, 100);
+        chkAi.Location = new Point(16, 126);
+        chkItem.Text = "显示对手携带物品"; chkItem.ForeColor = Theme.Text; chkItem.AutoSize = true;
+        chkItem.Location = new Point(16, 152);
         var tip = new Label(); tip.ForeColor = Theme.Dim; tip.AutoSize = true; tip.Location = new Point(16, 140);
         tip.Text = "路径留空则自动查找 mGBA。保存后下一次启动生效。";
 
@@ -1540,9 +1554,19 @@ class SettingsPanel : PageBase
         lblHint.Text = "改完点「保存设置」立即生效";
         Controls.Add(lbl1); Controls.Add(exePath); Controls.Add(browse); Controls.Add(apply); Controls.Add(showEnemy); Controls.Add(tip);
         Controls.Add(chkAi);
+        Controls.Add(chkItem);
         Controls.Add(lblW); Controls.Add(numW); Controls.Add(lblH); Controls.Add(numH); Controls.Add(lblHint);
         foreach (Control c in Controls) c.Top += 26;
-        apply.Top = 302;
+        // three switches, one per row, and everything below follows
+        showEnemy.Top = 118;
+        chkAi.Top = 146;
+        chkItem.Top = 174;
+        tip.Top = 204;
+        lblW.Top = 234; numW.Top = 230; lblH.Top = 234; numH.Top = 230; lblHint.Top = 234;
+        lblOff.Top = 268; cboProfile.Top = 264; txtProfileName.Top = 264; btnSaveAs.Top = 263;
+        offParty.Top = 296; offEnemy.Top = 296; offLevel.Top = 296; offPos.Top = 296;
+        lo.Top = 299; lo2.Top = 299; lo3.Top = 299; lo4.Top = 299;
+        apply.Top = 332;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1711,6 +1735,7 @@ class Hud : Form
         var path = System.IO.Path.Combine(Application.StartupPath, "hud.ini");
         bool show = true;
         bool aiOn = false;
+        bool itemOn = true;
         string exe = "";
         int cfgW = 0, cfgH = 0;
         var names = new List<string>();
@@ -1725,6 +1750,7 @@ class Hud : Form
                     string k = ln.Substring(0, i).Trim(), v = ln.Substring(i + 1).Trim();
                     if (k == "showEnemy") show = v == "1";
                     if (k == "aiAnalysis") aiOn = v != "0";
+                    if (k == "enemyItem") itemOn = v != "0";
                     if (k == "emulator") exe = v;
                     int iv;
                     if (k == "mainX" && int.TryParse(v, out iv)) mainX = iv;
@@ -1783,6 +1809,8 @@ class Hud : Form
         setPage.showEnemy.Checked = show;
         setPage.chkAi.Checked = aiOn;
         Data.ShowAi = aiOn;
+        setPage.chkItem.Checked = itemOn;
+        Data.ShowEnemyItem = itemOn;
         setPage.exePath.Text = exe;
         if (cfgW > 0) { Width = cfgW; setPage.numW.Value = cfgW; }
         if (cfgH > 0) { Height = cfgH; setPage.numH.Value = cfgH; }
@@ -1797,6 +1825,7 @@ class Hud : Form
 
         setPage.showEnemy.CheckedChanged += (s2, e2) => SaveSettings();
         setPage.chkAi.CheckedChanged += (s2, e2) => { Data.ShowAi = setPage.chkAi.Checked; dexPage.ApplyAiVisibility(); SaveSettings(); };
+        setPage.chkItem.CheckedChanged += (s2, e2) => { Data.ShowEnemyItem = setPage.chkItem.Checked; SaveSettings(); };
         setPage.cboProfile.SelectedIndexChanged += (s2, e2) =>
         {
             if (loadingSettings) return;
@@ -1853,6 +1882,7 @@ class Hud : Form
             sb.AppendLine("emulator=" + setPage.exePath.Text.Trim());
             sb.AppendLine("showEnemy=" + (setPage.showEnemy.Checked ? "1" : "0"));
             sb.AppendLine("aiAnalysis=" + (setPage.chkAi.Checked ? "1" : "0"));
+            sb.AppendLine("enemyItem=" + (setPage.chkItem.Checked ? "1" : "0"));
             sb.AppendLine("mainX=" + Location.X);
             sb.AppendLine("mainY=" + Location.Y);
             sb.AppendLine("mainW=" + (int)setPage.numW.Value);
