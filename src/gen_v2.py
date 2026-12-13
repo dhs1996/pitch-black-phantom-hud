@@ -19,6 +19,53 @@ static class Data
     public static readonly Dictionary<int, int> NatMap = new Dictionary<int, int> __HMAP__;
     public static readonly Dictionary<int, string[]> Abil = new Dictionary<int, string[]> __ABIL__;
     public static readonly string[][] Natures = __NAT__;
+    public static readonly Dictionary<int, int> Growth = new Dictionary<int, int> __GROWTH__;
+
+    // Gen3 experience thresholds (rate: 1 slow, 2 medium, 3 fast, 4 medium slow, 5 erratic, 6 fluctuating)
+    public static long ExpForLevel(int rate, int n)
+    {
+        if (n <= 1) return 0;
+        double x = n;
+        switch (rate)
+        {
+            case 1: return (long)(5 * x * x * x / 4);
+            case 2: return (long)(x * x * x);
+            case 3: return (long)(4 * x * x * x / 5);
+            case 4: return (long)(6 * x * x * x / 5 - 15 * x * x + 100 * x - 140);
+            case 5:
+                if (n <= 50) return (long)(x * x * x * (100 - x) / 50);
+                if (n <= 68) return (long)(x * x * x * (150 - x) / 100);
+                if (n <= 98) return (long)(x * x * x * ((1911 - 10 * x) / 3) / 500);
+                return (long)(x * x * x * (160 - x) / 100);
+            case 6:
+                if (n < 15) return (long)(x * x * x * ((x + 1) / 3 + 24) / 50);
+                if (n < 36) return (long)(x * x * x * (x + 14) / 50);
+                return (long)(x * x * x * (x / 2 + 32) / 50);
+            default: return (long)(x * x * x);
+        }
+    }
+
+    public static string[] StatusList(int st)
+    {
+        var l = new List<string>();
+        if ((st & 0x07) != 0) l.Add("睡");
+        if ((st & 0x08) != 0) l.Add("毒");
+        if ((st & 0x10) != 0) l.Add("烧");
+        if ((st & 0x20) != 0) l.Add("冻");
+        if ((st & 0x40) != 0) l.Add("麻");
+        if ((st & 0x80) != 0) l.Add("猛毒");
+        return l.ToArray();
+    }
+
+    public static Color StatusColor(string s)
+    {
+        if (s == "毒" || s == "猛毒") return Color.FromArgb(150, 90, 190);
+        if (s == "烧") return Color.FromArgb(220, 110, 40);
+        if (s == "冻") return Color.FromArgb(90, 160, 210);
+        if (s == "麻") return Color.FromArgb(210, 170, 40);
+        return Color.FromArgb(140, 140, 150);
+    }
+
     public static readonly string[] TypeNames = { "一般", "格斗", "飞行", "毒", "地面", "岩石", "虫", "幽灵",
         "钢", "火", "水", "草", "电", "超能", "冰", "龙", "恶" };
     public static readonly string[] StatName = { "HP", "物攻", "物防", "速度", "特攻", "特防" };
@@ -384,6 +431,8 @@ class Mon
     public int[] Ev = new int[6], Iv = new int[6];
     public int[] Moves4 = new int[4];
     public uint Pid;
+    public uint Exp;
+    public byte Status;
     public bool Shiny;
 }
 
@@ -471,6 +520,8 @@ static class Bridge
         mm.Atk = U16(b, o + 0x5A); mm.Def = U16(b, o + 0x5C);
         mm.Spe = U16(b, o + 0x5E); mm.Spa = U16(b, o + 0x60); mm.Spd = U16(b, o + 0x62);
         mm.Item = U16(dec, gp + 2);
+        mm.Exp = U32(dec, gp + 4);
+        mm.Status = b[o + 0x50];
         for (int i = 0; i < 4; i++) mm.Moves4[i] = U16(dec, ap + i * 2);
         for (int i = 0; i < 6; i++) mm.Ev[i] = dec[ep + i];
         int ivw = U16(dec, mp + 4) | (U16(dec, mp + 6) << 16);
@@ -602,31 +653,38 @@ static class Bridge
             bool ok = mbi.State == MEM_COMMIT && (mbi.Protect & PAGE_NOACCESS) == 0 && (mbi.Protect & PAGE_GUARD) == 0;
             if (ok && size < 256L * 1024 * 1024)
             {
-                for (long off = 0; off < size; off += buf.Length)
+                const int CHUNK = 0x10000;
+                for (long off = 0; off + 100 < size; off += CHUNK)
                 {
-                    int chunk = (int)Math.Min(buf.Length, size - off);
-                    if (!ReadProcessMemory(Proc, (IntPtr)(baseAddr + off), buf, (IntPtr)chunk, out got) || got.ToInt32() < 100) break;
+                    int chunk = (int)Math.Min((long)CHUNK + 128, size - off);
+                    if (!ReadProcessMemory(Proc, (IntPtr)(baseAddr + off), buf, (IntPtr)chunk, out got)) continue;
                     int n = got.ToInt32();
+                    if (n < 100) continue;
                     MarkSaveBuffer(buf, n, baseAddr + off);
                     for (int i = 0; i + 100 <= n; i += 4)
                     {
                         if (buf[i + OffLevel] < 1 || buf[i + OffLevel] > 100) continue;
-                        if (buf[i + 0x55] != 0xFF) continue;
-                        if (buf[i + 0x50] != 0 || buf[i + 0x51] != 0 || buf[i + 0x52] != 0 || buf[i + 0x53] != 0) continue;
                         Mon t;
                         if (!ParseMon(buf, i, out t)) continue;
                         long cand = baseAddr + off + i;
-                        int sc = 0;
-                        if (i + 200 <= n) { Mon t2; if (ParseMon(buf, i + 100, out t2)) sc += 20; }
+                        int slots = 1;
+                        for (int s2 = 1; s2 < 6; s2++)
+                        {
+                            if (i + s2 * 100 + 100 > n) break;
+                            Mon t2;
+                            if (!ParseMon(buf, i + s2 * 100, out t2)) break;
+                            slots++;
+                        }
+                        int sc = slots * 100;
                         var probe = new byte[100];
                         if (ReadBytes(cand + 0x258, probe, 100)) { Mon t3; if (ParseMon(probe, 0, out t3)) sc += 200; }
-                        if (InSaveRange(cand)) continue;
-                        // gPlayerParty is at EWRAM base + 0x244EC: require the candidate to sit
-                        // exactly there inside its own allocation (rejects .sav echoes and mirrors).
-                        if (cand - AllocationBaseOf(cand) != OffParty) continue;
-                        if (savePids != null && savePids.Contains(t.Pid)) sc -= 60; else sc += 10;
+                        long d = cand - AllocationBaseOf(cand);
+                        if (d == OffParty) sc += 5000;    // the configured layout wins when present
+                        if (dumpMode && DumpLog.Length < 20000)
+                            DumpLog.AppendLine(string.Format("hit cand=0x{0:X} delta=0x{1:X} slots={2} code={3} lvl={4} sc={5}",
+                                cand, d, slots, t.Code, t.Level, sc));
+                        if (slots < 3) continue;
                         if (sc > bestScore) { bestScore = sc; best = cand; }
-                        if (dumpMode) DumpCand(cand, sc, t.Code, t.Level, t.Hp, t.MaxHp);
                     }
                 }
             }
@@ -1045,7 +1103,8 @@ class PartyPanel : PageBase
                     bs = new[] { fin[6], fin[1], fin[4], fin[3], fin[2], fin[5] };
                 else if (!Data.BaseStats.TryGetValue(m.Code, out bs))
                     bs = new[] { 0, 0, 0, 0, 0, 0 };
-                string ivTxt = "个体值  " + StatBlock(Data.StatShort, m.Iv);
+                int[] cur = new int[] { m.MaxHp, m.Atk, m.Def, m.Spe, m.Spa, m.Spd };
+                string ivTxt = "能力值  " + StatBlock(Data.StatShort, cur);
                 string bsTxt = "种族值  " + StatBlock(Data.StatShort, bs);
                 float w1 = g.MeasureString(ivTxt, Theme.FSmall).Width;
                 float w2 = g.MeasureString(bsTxt, Theme.FSmall).Width;
@@ -1095,13 +1154,45 @@ class PartyPanel : PageBase
                     g.DrawString("HP", Theme.FSmall, b, hpLabelX, cy + 1);
                 Theme.DrawHpBar(g, hpBarX, cy + 1, m.Hp, m.MaxHp, hpBarW);
 
+                // EXP bar + persistent status, right after the level
+                float rowX = nameEnd + 8;
+                int growRate;
+                if (Data.Growth.TryGetValue(m.Code, out growRate))
+                {
+                    long lo = Data.ExpForLevel(growRate, m.Level);
+                    long hi = Data.ExpForLevel(growRate, m.Level + 1);
+                    double frac = hi > lo ? (m.Exp - lo) / (double)(hi - lo) : 0;
+                    if (frac < 0) frac = 0;
+                    if (frac > 1) frac = 1;
+                    var barR = new Rectangle((int)rowX, (int)cy + 7, 64, 6);
+                    Theme.FillRound(g, Color.FromArgb(226, 218, 198), barR, 3);
+                    int fillW = (int)(barR.Width * frac);
+                    if (fillW > 2)
+                        Theme.FillRound(g, Color.FromArgb(118, 168, 226), new Rectangle(barR.X, barR.Y, fillW, barR.Height), 3);
+                    long curExp = m.Exp - lo;
+                    if (curExp < 0) curExp = 0;
+                    string expTxt = m.Level >= 100 ? "MAX" : curExp + "/" + (hi - lo);
+                    using (var be = new SolidBrush(Theme.Dim))
+                        g.DrawString(expTxt, Theme.FSmall, be, barR.Right + 4, cy);
+                    rowX = barR.Right + 4 + g.MeasureString(expTxt, Theme.FSmall).Width + 4;
+                }
+                foreach (var stTxt2 in Data.StatusList(m.Status))
+                {
+                    var ss = g.MeasureString(stTxt2, Theme.FChip);
+                    var srect = new Rectangle((int)rowX, (int)cy + 1, (int)ss.Width + 8, 17);
+                    Theme.FillRound(g, Data.StatusColor(stTxt2), srect, 5);
+                    using (var sb2 = new SolidBrush(Color.White))
+                        g.DrawString(stTxt2, Theme.FChip, sb2, srect.X + 4, srect.Y + 1);
+                    rowX = srect.Right + 4;
+                }
+
                 double mult; int kind;
                 string badge = Bridge.MatchupBadge(m, out mult, out kind);
                 if (badge.Length > 0)
                 {
                     string txt = badge + Bridge.MultText(mult);
                     var sz = g.MeasureString(txt, Theme.FChip);
-                    var chip = new Rectangle((int)(nameEnd + 8), cy + 1, (int)sz.Width + 10, 17);
+                    var chip = new Rectangle((int)(rowX + 2), cy + 1, (int)sz.Width + 10, 17);
                     Theme.FillRound(g, Bridge.BadgeColor(kind), chip, 6);
                     using (var b = new SolidBrush(Color.White))
                         g.DrawString(txt, Theme.FChip, b, chip.X + 5, chip.Y + 1);
@@ -1930,6 +2021,8 @@ class Hud : Form
         setPage.showEnemy.Checked = show;
         setPage.chkAi.Checked = aiOn;
         Data.ShowAi = aiOn;
+        // columns were built in the DexPanel ctor with the default (off); rebuild them now
+        dexPage.ApplyAiVisibility();
         setPage.chkItem.Checked = itemOn;
         Data.ShowEnemyItem = itemOn;
         setPage.exePath.Text = exe;

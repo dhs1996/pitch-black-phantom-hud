@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Generate HUD v2: tabbed main window (队伍/速查/设置) + separate opponent window."""
-import io, json, difflib, os, csv, re
+import io, json, difflib, csv, re, os
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 
@@ -33,6 +33,18 @@ for code, nat in hmap.items():
     eff = s.get('effort') or {}
     if eff:
         evyield[code] = '、'.join('%s+%d' % (STAT[k], v) for k, v in sorted(eff.items(), key=lambda kv: -kv[1]))
+
+# growth rate per hack code (1 slow, 2 medium, 3 fast, 4 medium slow, 5 erratic, 6 fluctuating)
+growth_id = {}
+for r in csv.DictReader(io.open(D + r'\pokemon_species.csv', encoding='utf-8', newline='')):
+    gid = (r.get('growth_rate_id') or '').strip()
+    if gid.isdigit():
+        growth_id[int(r['id'])] = int(gid)
+growth = {}
+for code, nat in hmap.items():
+    g = growth_id.get(int(nat))
+    if g:
+        growth[code] = g
 
 # final stats per hack code
 chain = {int(r['id']): int(r['evolution_chain_id']) for r in csv.DictReader(io.open(D + r'\pokemon_species.csv', encoding='utf-8', newline=''))}
@@ -150,7 +162,7 @@ PAYLOAD = dict(
     STARS=(';'.join('%s:%.1f' % (code, NAME_STARS[nm]) for code, nm in sorted(hnames.items(), key=lambda kv: int(kv[0])) if nm in NAME_STARS)),
     BS=(';'.join('%s:%d,%d,%d,%d,%d,%d' % (c, evy[str(n)]['base']['hp'], evy[str(n)]['base']['attack'], evy[str(n)]['base']['defense'], evy[str(n)]['base']['speed'], evy[str(n)]['base']['special-attack'], evy[str(n)]['base']['special-defense']) for c, n in sorted(hmap.items(), key=lambda kv: int(kv[0])) if str(n) in evy)), ITEM=(';'.join('%s:%s' % (k, v) for k, v in sorted(itemnames.items(), key=lambda kv: int(kv[0])))), DROPS=(';'.join('%s:%s' % (k, v) for k, v in sorted(drops.items(), key=lambda kv: int(kv[0])))),
     TYPES=(';'.join('%s:%s' % (k, v) for k, v in sorted(types.items(), key=lambda kv: int(kv[0])))),
-    CHART=chart, MOVES=moves_src, DEX=dex_src, MAPS=maps_src,
+    CHART=chart, MOVES=moves_src, DEX=dex_src, MAPS=maps_src, GROWTH=dict_int(growth),
 )
 io.open(D + r'\payload_v2.json', 'w', encoding='utf-8').write(json.dumps(PAYLOAD, ensure_ascii=False))
 print('payload ready: DEX rows=%d, names=%d, moves=%d' % (len(rows), len(hnames), len(moves)))
