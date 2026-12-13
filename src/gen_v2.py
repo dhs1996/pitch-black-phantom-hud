@@ -965,6 +965,18 @@ static class Bridge
         catch { }
     }
 
+    public static void DropStaleCache()
+    {
+        try
+        {
+            if (SavPath.Length == 0 || !System.IO.File.Exists(SavPath)) return;
+            if (!System.IO.File.Exists(CachePath)) return;
+            if (System.IO.File.GetLastWriteTime(SavPath) > System.IO.File.GetLastWriteTime(CachePath).AddSeconds(1))
+                System.IO.File.Delete(CachePath);
+        }
+        catch { }
+    }
+
     public static bool LoadCachedBoxes()
     {
         try
@@ -2703,6 +2715,7 @@ class Hud : Form
             }
             catch { }
         }
+        Bridge.DropStaleCache();
         Bridge.LoadCachedBoxes();
         ShowProfile(activeProfile);
 
