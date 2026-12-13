@@ -1129,7 +1129,7 @@ static class Bridge
 
     static void EnsureSaveBoxes()
     {
-        if (BoxMons[0] != null && BoxMons[0].Count > 0 && BoxSource == "save") return;
+        // re-reads only when the save file changed; load stamps are cached inside
         LoadBoxesFromSave();
     }
 
