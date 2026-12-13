@@ -486,6 +486,8 @@ static class Bridge
         new System.Collections.Generic.List<Mon>[14];
     public static long BattleBase = -1;   // gBattleMons; battler records 0x100 apart
     public static int EnemyActive;        // opponents actually on the field (1 or 2)
+    public static int EnemySlot = -1;     // opposing party index currently on the field
+    public static int EnemySlotB = -1;    // second opposing slot (doubles)
     public static int PlayerSlotA = -1;   // party index of battler 0 (-1 = unknown)
     public static int PlayerSlotB = -1;   // party index of battler 1 (doubles)
     public static string Status = "";
@@ -847,6 +849,9 @@ static class Bridge
             EnemyParty.Add(em);
         }
         if (EnemySelect >= EnemyParty.Count) EnemySelect = 0;
+        if (EnemySlot >= 0 && EnemySlot < EnemyParty.Count) Enemy = EnemyParty[EnemySlot];
+        if (EnemySlotB >= 0 && EnemySlotB < EnemyParty.Count) Enemy2 = EnemyParty[EnemySlotB];
+        else if (EnemyActive < 2) Enemy2 = null;
     }
 
     // gBattleMons: 4 records of 0x100 bytes. +0x00 species, +0x28 hp, +0x2A level, +0x2C maxhp.
@@ -889,6 +894,22 @@ static class Bridge
             if (sp >= 1 && sp <= 0x19B && hp > 0) n++;
         }
         EnemyActive = n;
+
+        EnemySlot = -1; EnemySlotB = -1;
+        for (int i = 2; i < 4; i++)
+        {
+            int sp = b[i * 0x100] | (b[i * 0x100 + 1] << 8);
+            int hp = b[i * 0x100 + 0x28] | (b[i * 0x100 + 0x29] << 8);
+            int lv = b[i * 0x100 + 0x2A];
+            if (sp < 1 || sp > 0x19B || hp <= 0) continue;
+            int idx = -1;
+            if (EnemyParty != null)
+                for (int ei = 0; ei < EnemyParty.Count; ei++)
+                    if (EnemyParty[ei].Code == sp) { idx = ei; break; }
+            if (idx < 0) continue;
+            if (i == 2) EnemySlot = idx; else EnemySlotB = idx;
+        }
+        if (EnemySlotB == EnemySlot) EnemySlotB = -1;
 
         PlayerSlotA = -1; PlayerSlotB = -1;
         for (int i = 0; i < 2; i++)
@@ -2504,8 +2525,8 @@ class Hud : Form
     {
         if (Bridge.RefreshData())
         {
-            Bridge.RefreshEnemy();
             Bridge.RefreshBattle();
+            Bridge.RefreshEnemy();
             Bridge.RefreshBoxes();
             UpdateEnemyVisibility();
         }
