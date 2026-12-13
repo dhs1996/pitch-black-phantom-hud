@@ -291,6 +291,25 @@ static class Data
         return sc < 0 ? 0 : (sc > 100 ? 100 : sc);
     }
     static double Clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+    // species score plus the individual's nature fit
+    public static int ScoreMon(Mon m)
+    {
+        int sc = Score(m.Code, AbilName(m.Code, m.AbilSlot));
+        int[] f;
+        int ni = ((m.Nature % 25) + 25) % 25;
+        if (FinalStats.TryGetValue(m.Code, out f))
+        {
+            bool phys = f[1] >= f[2];
+            string main = phys ? "物攻" : "特攻";
+            string up = Natures[ni][1], dn = Natures[ni][2];
+            if (up == main) sc += 5;
+            if (dn == main) sc -= 5;
+            if (up == "速度") sc += 3;
+            if (dn == "速度") sc -= 3;
+        }
+        return sc < 0 ? 0 : (sc > 100 ? 100 : sc);
+    }
     public static string ScoreLabel(int sc)
     {
         if (sc >= 85) return "顶级";
@@ -1037,7 +1056,7 @@ class PartyPanel : PageBase
                     tx += Theme.TypeChip(g, tp, tx, cy) + 4;
                 var nat = Data.Natures[m.Nature];
                 string natTxt = (nat[1] == "" && nat[2] == "") ? nat[0] : nat[0] + "+" + nat[1] + "−" + nat[2];
-                int score = Data.Score(m.Code, Data.AbilName(m.Code, m.AbilSlot));
+                int score = Data.ScoreMon(m);
                 double st = Math.Max(0.5, Math.Min(5.0, score / 20.0));
                 string stTxt = "(" + st.ToString("0.0") + ")";
                 float starCell = g.MeasureString("★", Theme.FStar).Width * 0.82f;
@@ -1211,7 +1230,9 @@ class EnemyForm : Form
             float tx = card.X + 10;
             foreach (var tp in Data.TypeOf(en.Code).Split('/'))
                 tx += Theme.TypeChip(g, tp, tx, cy) + 4;
-            string abilTxt2 = "特性 " + Data.AbilName(en.Code, en.AbilSlot);
+            var natE = Data.Natures[((en.Nature % 25) + 25) % 25];
+            string natE2 = (natE[1] == "" && natE[2] == "") ? natE[0] : natE[0] + "(+" + natE[1] + " −" + natE[2] + ")";
+            string abilTxt2 = "特性 " + Data.AbilName(en.Code, en.AbilSlot) + "  性格 " + natE2;
             float abilX2 = tx + 6;
             float starX2 = Width - 240;
             g.DrawString(abilTxt2, Theme.FSmall, brDim, abilX2, cy + 1);
@@ -1223,7 +1244,7 @@ class EnemyForm : Form
             }
             if (Data.ShowAi)
             {
-                int score2 = Data.Score(en.Code, Data.AbilName(en.Code, en.AbilSlot));
+                int score2 = Data.ScoreMon(en);
                 double st2 = Math.Max(0.5, Math.Min(5.0, score2 / 20.0));
                 float sw2 = Theme.DrawStars(g, starX2, cy, st2);
                 string stTxt2 = "(" + st2.ToString("0.0") + ")";
