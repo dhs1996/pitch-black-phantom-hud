@@ -1374,10 +1374,13 @@ class EnemyForm : Form
                 g.DrawString("HP", Theme.FSmall, b, Width - 156, 7);
         }
 
+        var actives = new List<Mon>();
+        if (Bridge.Party.Count > 0) actives.Add(Bridge.Party[0]);
+        if (Data.ShowDouble && Bridge.Party.Count > 1 && Bridge.Party[1].Hp > 0) actives.Add(Bridge.Party[1]);
         int moveCount = 0;
-        if (Bridge.Party.Count > 0)
-            foreach (var mid in Bridge.Party[0].Moves4) if (mid != 0) moveCount++;
-        int cardH = 106 + moveCount * 17;
+        foreach (var am in actives)
+            foreach (var mid in am.Moves4) if (mid != 0) moveCount++;
+        int cardH = 106 + moveCount * 17 + (actives.Count - 1) * 20;
         var card = new Rectangle(8, 36, Width - 16, cardH);
         Theme.FillRound(g, Theme.Card, card, 10);
         Theme.StrokeRound(g, Theme.Line, card, 10, 1.4f);
@@ -1459,13 +1462,16 @@ class EnemyForm : Form
             }
             cy += 20;
 
-            if (Bridge.Party.Count > 0 && moveCount > 0)
+            for (int ai = 0; ai < actives.Count; ai++)
             {
+                if (moveCount == 0) break;
+                var atkMon = actives[ai];
                 using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, card.X + 8, cy, card.Right - 8, cy);
                 cy += 4;
-                g.DrawString("队首 " + Data.MonName(Bridge.Party[0].Code) + " 的招式", Theme.FSmall, brDim, card.X + 10, cy);
+                string who = ai == 0 ? "队首 " : "二号 ";
+                g.DrawString(who + Data.MonName(atkMon.Code) + " 的招式", Theme.FSmall, brDim, card.X + 10, cy);
                 cy += 16;
-                foreach (var mid in Bridge.Party[0].Moves4)
+                foreach (var mid in atkMon.Moves4)
                 {
                     if (mid == 0) continue;
                     string nm = Data.Moves.ContainsKey(mid) ? Data.Moves[mid][0] : ("#" + mid);
@@ -1477,7 +1483,7 @@ class EnemyForm : Form
                     if (Data.Moves.ContainsKey(mid) && cls != "变")
                     {
                         int power = int.Parse(Data.Moves[mid][1]);
-                        var atk = Bridge.Party[0];
+                        var atk = atkMon;
                         double eff = Data.Eff(tp, Data.TypeOf(en.Code));
                         int A = cls == "物" ? atk.Atk : atk.Spa;
                         int Dd = cls == "物" ? en.Def : en.Spd;
