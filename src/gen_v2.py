@@ -1116,6 +1116,8 @@ static class Bridge
         long start = BoxBase;
         var buf = new byte[14 * 30 * 80];
         if (!ReadBytes(start, buf, buf.Length)) { BoxBase = -1; BoxesFresh = false; EnsureSaveBoxes(); return; }
+        var parsed = new System.Collections.Generic.List<Mon>[14];
+        int total = 0;
         for (int bx = 0; bx < 14; bx++)
         {
             var list = new System.Collections.Generic.List<Mon>();
@@ -1124,8 +1126,18 @@ static class Bridge
                 Mon m;
                 if (ParseBoxMon(buf, (bx * 30 + i) * 80, out m)) { m.Slot = i; list.Add(m); }
             }
-            BoxMons[bx] = list;
+            parsed[bx] = list;
+            total += list.Count;
         }
+        if (total == 0)
+        {
+            // an empty read is almost always a wrong base: keep whatever we have
+            BoxesFresh = false;
+            BoxBase = -1;
+            EnsureSaveBoxes();
+            return;
+        }
+        for (int bx = 0; bx < 14; bx++) BoxMons[bx] = parsed[bx];
         BoxesFresh = true;
         BoxSource = "live";
     }
