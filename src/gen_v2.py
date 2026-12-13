@@ -935,14 +935,50 @@ static class Bridge
         return true;
     }
 
+    public static void BoxLog(string msg)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(System.IO.Path.Combine(Application.StartupPath, "hud_box.log"),
+                DateTime.Now.ToString("HH:mm:ss") + " " + msg + "\r\n");
+        }
+        catch { }
+    }
+
     static bool LoadBoxesFromSave()
     {
-        if (SavPath == null || SavPath.Length == 0 || !System.IO.File.Exists(SavPath)) return false;
+        try { return LoadBoxesFromSaveInner(); }
+        catch (Exception ex) { BoxLog("save fallback exception: " + ex.GetType().Name + ": " + ex.Message); return false; }
+    }
+
+    static bool LoadBoxesFromSaveInner()
+    {
+        if (SavPath == null || SavPath.Length == 0 || !System.IO.File.Exists(SavPath))
+        {
+            BoxLog("save fallback: no sav path (" + (SavPath == null ? "null" : SavPath) + ")");
+            return false;
+        }
         DateTime stamp;
         try { stamp = System.IO.File.GetLastWriteTime(SavPath); } catch { return false; }
         if (stamp == saveStamp && BoxMons[0] != null && BoxMons[0].Count > 0) return true;
         byte[] d;
-        try { d = System.IO.File.ReadAllBytes(SavPath); } catch { return false; }
+        try
+        {
+            using (var fs = new System.IO.FileStream(SavPath, System.IO.FileMode.Open,
+                       System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+            {
+                d = new byte[fs.Length];
+                int got = 0;
+                while (got < d.Length)
+                {
+                    int n = fs.Read(d, got, d.Length - got);
+                    if (n <= 0) break;
+                    got += n;
+                }
+                if (got != d.Length) return false;
+            }
+        }
+        catch (Exception ex) { BoxLog("read sav failed: " + ex.Message); return false; }
         if (d.Length < 14 * 0x1000 * 2) return false;
 
         int bestSlot = -1;
@@ -954,7 +990,7 @@ static class Bridge
             uint cnt = U32(d, off0 + 0xFFC);
             if (bestSlot < 0 || cnt > bestCnt) { bestSlot = slot; bestCnt = cnt; }
         }
-        if (bestSlot < 0) return false;
+        if (bestSlot < 0) { BoxLog("save fallback: no valid slot"); return false; }
 
         var parts = new byte[14][];
         for (int sid = 0; sid < 14; sid++)
@@ -980,7 +1016,7 @@ static class Bridge
         }
         int phase = 0;
         for (int i = 1; i < 80; i++) if (phaseCount[i] > phaseCount[phase]) phase = i;
-        if (phaseCount[phase] < 1) return false;
+        if (phaseCount[phase] < 1) { BoxLog("save fallback: no records in storage blob"); return false; }
 
         int found = -1;
         for (int o = phase; o + 30 * 80 <= blob.Length; o += 80)
@@ -997,7 +1033,7 @@ static class Bridge
             }
             if (ok && mon >= 1) { found = o; break; }
         }
-        if (found < 0) return false;
+        if (found < 0) { BoxLog("save fallback: no 30-slot window"); return false; }
 
         for (int bx = 0; bx < 14; bx++)
         {
@@ -1013,6 +1049,7 @@ static class Bridge
         }
         saveStamp = stamp;
         BoxSource = "save";
+        BoxLog("save fallback: loaded from " + SavPath + " base=0x" + found.ToString("X") + " first=" + (BoxMons[0] == null ? -1 : BoxMons[0].Count));
         return true;
     }
 
