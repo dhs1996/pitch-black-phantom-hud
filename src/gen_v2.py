@@ -507,7 +507,7 @@ static class Bridge
         new[]{3,0,1,2},new[]{3,0,2,1},new[]{3,1,0,2},new[]{3,1,2,0},new[]{3,2,0,1},new[]{3,2,1,0}
     };
 
-    static uint U32(byte[] b, int o) { return (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)); }
+    public static uint U32(byte[] b, int o) { return (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)); }
     static int U16(byte[] b, int o) { return b[o] | (b[o + 1] << 8); }
 
     public static bool ReadBytes(long addr, byte[] buf, int len)
@@ -1871,6 +1871,9 @@ class EnemyForm : Form
             foreach (var mid in am.Moves4) if (mid != 0) moveCount++;
         int cardH = 106 + moveCount * 17 + (actives.Count - 1) * 20;
         int listW = (Slot == 0 && Bridge.EnemyParty.Count > 1) ? 150 : 0;
+        int listNeed = 20 + Math.Min(6, Bridge.EnemyParty.Count) * 26 + 10;
+        int wantH = 36 + Math.Max(cardH, listNeed) + 10;
+        if (Height != wantH) Height = wantH;
         var card = new Rectangle(8, 36, Width - 16 - listW, cardH);
         Theme.FillRound(g, Theme.Card, card, 10);
         Theme.StrokeRound(g, Theme.Line, card, 10, 1.4f);
@@ -2894,6 +2897,22 @@ class Hud : Form
             sb.AppendLine(Bridge.DumpRanges());
             sb.AppendLine("chosen partyBase=0x" + Bridge.PartyBase.ToString("X"));
             sb.AppendLine("enemyParty=" + Bridge.EnemyParty.Count + " enemy=" + (Bridge.Enemy != null ? 1 : 0) + " enemy2=" + (Bridge.Enemy2 != null ? 1 : 0));
+            {
+                var rawAll = new byte[600];
+                if (Bridge.ReadBytes(Bridge.PartyBase + Bridge.OffEnemy, rawAll, 600))
+                    for (int ei = 0; ei < 6; ei++)
+                    {
+                        uint pid = Bridge.U32(rawAll, ei * 100);
+                        uint otid = Bridge.U32(rawAll, ei * 100 + 4);
+                        int lv0 = rawAll[ei * 100 + 0x54];
+                        int hp0 = rawAll[ei * 100 + 0x56] | (rawAll[ei * 100 + 0x57] << 8);
+                        Mon emm;
+                        int code0 = -1;
+                        if (Bridge.ParseMon(rawAll, ei * 100, out emm)) code0 = emm.Code;
+                        sb.AppendLine("enemyslot" + ei + " pid=0x" + pid.ToString("X") + " otid=0x" + otid.ToString("X") +
+                            " rawLv=" + lv0 + " rawHp=" + hp0 + " code=" + code0);
+                    }
+            }
             foreach (var ee in Bridge.EnemyParty)
                 sb.AppendLine(string.Format("  enemy Lv{0} HP {1}/{2}", ee.Level, ee.Hp, ee.MaxHp));
             Bridge.RefreshBoxes();
