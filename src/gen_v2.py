@@ -45,6 +45,17 @@ static class Data
         }
     }
 
+    public static int LevelFromExp(int rate, uint exp)
+    {
+        int lo = 1;
+        for (int lv = 2; lv <= 100; lv++)
+        {
+            if (exp < (uint)ExpForLevel(rate, lv)) break;
+            lo = lv;
+        }
+        return lo;
+    }
+
     public static string[] StatusList(int st)
     {
         var l = new List<string>();
@@ -431,6 +442,7 @@ class Mon
     public int Atk, Def, Spe, Spa, Spd;
     public int[] Ev = new int[6], Iv = new int[6];
     public int[] Moves4 = new int[4];
+    public int Slot;
     public uint Pid;
     public uint Exp;
     public byte Status;
@@ -464,6 +476,9 @@ static class Bridge
     public static Mon Enemy2;
     public static List<Mon> EnemyParty = new List<Mon>();
     public static int EnemySelect;
+    public const int BoxOffset = 0x29814;   // PC storage relative to the EWRAM allocation base
+    public static readonly System.Collections.Generic.List<Mon>[] BoxMons =
+        new System.Collections.Generic.List<Mon>[14];
     public static long BattleBase = -1;   // gBattleMons; battler records 0x100 apart
     public static int EnemyActive;        // opponents actually on the field (1 or 2)
     public static string Status = "";
@@ -876,6 +891,63 @@ static class Bridge
         return EnemyParty[EnemySelect];
     }
 
+    static bool ParseBoxMon(byte[] b, int o, out Mon m)
+    {
+        m = null;
+        if (o + 80 > b.Length) return false;
+        uint pid = U32(b, o), otid = U32(b, o + 4);
+        if (pid == 0) return false;
+        uint key = pid ^ otid;
+        var dec = new byte[48];
+        for (int i = 0; i < 12; i++)
+        {
+            uint w = U32(b, o + 0x20 + i * 4) ^ key;
+            dec[i * 4] = (byte)w; dec[i * 4 + 1] = (byte)(w >> 8);
+            dec[i * 4 + 2] = (byte)(w >> 16); dec[i * 4 + 3] = (byte)(w >> 24);
+        }
+        ushort sum = 0;
+        for (int i = 0; i < 24; i++) sum += (ushort)U16(dec, i * 2);
+        if (sum != U16(b, o + 0x1C)) return false;
+        var ord = Order[pid % 24];
+        int gp = Array.IndexOf(ord, 0) * 12, ap = Array.IndexOf(ord, 1) * 12,
+            ep = Array.IndexOf(ord, 2) * 12, mp = Array.IndexOf(ord, 3) * 12;
+        int code = U16(dec, gp);
+        if (code < 1 || code > 0x19B) return false;
+        var mm = new Mon();
+        mm.Pid = pid; mm.Code = code; mm.Nature = (int)(pid % 25);
+        mm.Item = U16(dec, gp + 2);
+        uint exp = U32(dec, gp + 4);
+        mm.Exp = exp;
+        int rate;
+        if (!Data.Growth.TryGetValue(code, out rate)) rate = 2;
+        mm.Level = Data.LevelFromExp(rate, exp);
+        for (int i = 0; i < 4; i++) mm.Moves4[i] = U16(dec, ap + i * 2);
+        for (int i = 0; i < 6; i++) mm.Ev[i] = dec[ep + i];
+        int ivw = U16(dec, mp + 4) | (U16(dec, mp + 6) << 16);
+        for (int i = 0; i < 6; i++) mm.Iv[i] = (ivw >> (i * 5)) & 31;
+        mm.AbilSlot = (U16(dec, mp + 6) >> 15) & 1;
+        m = mm;
+        return true;
+    }
+
+    public static void RefreshBoxes()
+    {
+        if (PartyBase < 0) return;
+        long start = PartyBase - OffParty + BoxOffset;
+        var buf = new byte[14 * 30 * 80];
+        if (!ReadBytes(start, buf, buf.Length)) return;
+        for (int bx = 0; bx < 14; bx++)
+        {
+            var list = new System.Collections.Generic.List<Mon>();
+            for (int i = 0; i < 30; i++)
+            {
+                Mon m;
+                if (ParseBoxMon(buf, (bx * 30 + i) * 80, out m)) { m.Slot = i; list.Add(m); }
+            }
+            BoxMons[bx] = list;
+        }
+    }
+
     public static bool ReadPos(out int x, out int y)
     {
         x = y = -1;
@@ -948,6 +1020,7 @@ class Theme
     public static readonly Color Panel = Color.FromArgb(200, 70, 47);
     public static readonly Color Line = Color.FromArgb(122, 96, 62);
     public static readonly Color Text = Color.FromArgb(59, 48, 37);
+    public static readonly Color ItemName = Color.FromArgb(58, 108, 178);
     public static readonly Color Dim = Color.FromArgb(124, 106, 82);
     public static readonly Color Accent = Color.FromArgb(59, 114, 196);
     public static readonly Color Good = Color.FromArgb(64, 150, 74);
@@ -1076,7 +1149,7 @@ class PageBase : Panel
 
     public const string Title = "口袋妖怪漆黑的魅影 5.0EX+BW 修复版";
     public const string AppVersion = "__VERSION__";
-    public static readonly string[] TabNames = { "队伍", "速查", "设置" };
+    public static readonly string[] TabNames = { "队伍", "盒子", "速查", "设置" };
     public Hud Owner;
     public int ActiveTab;
 
@@ -1116,7 +1189,7 @@ class PageBase : Panel
         }
 
         // tab row: text + underline for the active one
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < TabNames.Length; i++)
         {
             var r = TabRect(i);
             bool on = i == ActiveTab;
@@ -1142,7 +1215,7 @@ class PageBase : Panel
     {
         base.OnMouseDown(e);
         if (e.Y >= 58) return;
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < TabNames.Length; i++)
             if (TabRect(i).Contains(e.Location)) { if (Owner != null) Owner.SetTab(i); return; }
         if (CloseRect().Contains(e.Location)) { Application.Exit(); return; }
         if (MinRect().Contains(e.Location)) { if (Owner != null) Owner.MinimizeHud(); return; }
@@ -1160,7 +1233,10 @@ class PartyPanel : PageBase
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Theme.Bg);
-        PaintHeader(g, AutoScrollPosition.Y);
+        PaintHeader(g);
+        var stc = g.Save();
+        g.SetClip(new Rectangle(0, 60, Width, Math.Max(0, Height - 60)));
+        g.TranslateTransform(0, AutoScrollPosition.Y);
         int y = 72;
         if (Bridge.Party.Count == 0)
         {
@@ -1291,8 +1367,14 @@ class PartyPanel : PageBase
                 float itemW = g.MeasureString(itemTxt, Theme.FSmall).Width;
                 float starX = hpLabelX;                                          // left edge matches the HP label
                 float itemX = card.Right - 420;                                  // moved left, fixed column
-                using (var b = new SolidBrush(Theme.Dim))
-                    g.DrawString(itemTxt, Theme.FSmall, b, itemX, cy + 1);
+                {
+                    string lbl = "携带 ";
+                    float lw = g.MeasureString(lbl, Theme.FSmall).Width;
+                    using (var b = new SolidBrush(Theme.Dim))
+                        g.DrawString(lbl, Theme.FSmall, b, itemX, cy + 1);
+                    using (var b = new SolidBrush(Theme.ItemName))
+                        g.DrawString(Data.ItemLabel(m.Item), Theme.FSmall, b, itemX + lw, cy + 1);
+                }
 
                 string abilTxt = natTxt + "  特性 " + Data.AbilName(m.Code, m.AbilSlot);
                 float abilX = tx + 6;
@@ -1347,6 +1429,7 @@ class PartyPanel : PageBase
                 y += cardH + 8;
             }
         }
+        g.Restore(stc);
         if (AutoScrollMinSize.Height != y + 6) AutoScrollMinSize = new Size(0, y + 6);
     }
 
@@ -1521,7 +1604,12 @@ class EnemyForm : Form
             {
                 if (Data.ShowEnemyItem)
                 {
-                    g.DrawString("携带 " + Data.ItemLabel(en.Item), Theme.FSmall, brDim, card.X + 10, cy);
+                {
+                    float lw2 = g.MeasureString("携带 ", Theme.FSmall).Width;
+                    g.DrawString("携带 ", Theme.FSmall, brDim, card.X + 10, cy);
+                    using (var bi = new SolidBrush(Theme.ItemName))
+                        g.DrawString(Data.ItemLabel(en.Item), Theme.FSmall, bi, card.X + 10 + lw2, cy);
+                }
                     g.DrawString(dropTxt2, Theme.FSmall, b, card.X + 190, cy);
                 }
                 else
@@ -1621,6 +1709,99 @@ class EnemyForm : Form
         }
 
         Height = card.Bottom + 8;
+    }
+}
+
+class BoxPanel : PageBase
+{
+    public int SelectedBox;
+    public BoxPanel() { AutoScroll = true; }
+
+    Rectangle ChipRect(int i)
+    {
+        int col = i % 7, row = i / 7;
+        return new Rectangle(14 + col * 98, 70 + row * 32, 92, 27);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Theme.Bg);
+        PaintHeader(g);
+        var st = g.Save();
+        g.SetClip(new Rectangle(0, 60, Width, Math.Max(0, Height - 60)));
+        g.TranslateTransform(0, AutoScrollPosition.Y);
+
+        for (int i = 0; i < 14; i++)
+        {
+            var r = ChipRect(i);
+            bool on = i == SelectedBox;
+            Theme.FillRound(g, on ? Theme.Panel : Theme.Card, r, 7);
+            Theme.StrokeRound(g, Theme.Line, r, 7, 1.2f);
+            using (var sf = new StringFormat())
+            using (var b = new SolidBrush(on ? Color.White : Theme.Text))
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString("盒子" + (i + 1), Theme.FSmall, b, r, sf);
+            }
+        }
+
+        int y = 70 + 2 * 32 + 8;
+        var list = Bridge.BoxMons[SelectedBox];
+        using (var brText = new SolidBrush(Theme.Text))
+        using (var brDim = new SolidBrush(Theme.Dim))
+        {
+            if (list == null || list.Count == 0)
+            {
+                g.DrawString(Bridge.Status == "" ? "这个盒子还没有宝可梦" : Bridge.Status, Theme.FSmall, brDim, 18, y);
+                g.Restore(st);
+                if (AutoScrollMinSize.Height != y + 30) AutoScrollMinSize = new Size(0, y + 30);
+                return;
+            }
+            foreach (var m in list)
+            {
+                var row = new Rectangle(14, y, Width - 40 - ScrollPad, 30);
+                Theme.FillRound(g, Theme.Card, row, 8);
+                Theme.StrokeRound(g, Theme.Line, row, 8, 1.2f);
+                float tx = row.X + 8;
+                g.DrawString("第" + (m.Slot + 1) + "格", Theme.FSmall, brDim, tx, row.Y + 8);
+                tx += 44;
+                string nm = Data.MonName(m.Code);
+                g.DrawString(nm, Theme.FName, brText, tx, row.Y + 3);
+                tx += g.MeasureString(nm, Theme.FName).Width + 8;
+                foreach (var tp in Data.TypeOf(m.Code).Split('/'))
+                    tx += Theme.TypeChip(g, tp, tx, row.Y + 7) + 4;
+                g.DrawString("Lv" + m.Level, Theme.FSmall, brText, tx + 4, row.Y + 7);
+                tx += 40;
+
+                float iw = g.MeasureString("携带 ", Theme.FSmall).Width;
+                g.DrawString("携带 ", Theme.FSmall, brDim, tx, row.Y + 7);
+                using (var bi = new SolidBrush(Theme.ItemName))
+                    g.DrawString(Data.ItemLabel(m.Item), Theme.FSmall, bi, tx + iw, row.Y + 7);
+
+                int score = Data.ScoreMon(m);
+                double stv = Math.Max(0.5, Math.Min(5.0, score / 20.0));
+                float sx = row.Right - 108;
+                Theme.DrawStars(g, sx, row.Y + 7, stv);
+                using (var b = new SolidBrush(Theme.Dim))
+                    g.DrawString("(" + stv.ToString("0.0") + ")", Theme.FSmall, b, sx + 62, row.Y + 8);
+                y += 34;
+            }
+        }
+        g.Restore(st);
+        if (AutoScrollMinSize.Height != y + 6) AutoScrollMinSize = new Size(0, y + 6);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Y >= 70)
+        {
+            for (int i = 0; i < 14; i++)
+                if (ChipRect(i).Contains(e.Location)) { SelectedBox = i; Invalidate(); return; }
+        }
+        base.OnMouseDown(e);
     }
 }
 
@@ -1928,6 +2109,7 @@ class SettingsPanel : PageBase
 class Hud : Form
 {
     readonly PartyPanel partyPage = new PartyPanel();
+    readonly BoxPanel boxPage = new BoxPanel();
     readonly DexPanel dexPage = new DexPanel();
     readonly SettingsPanel setPage = new SettingsPanel();
     readonly EnemyForm enemyForm = new EnemyForm();
@@ -1961,9 +2143,10 @@ class Hud : Form
         DoubleBuffered = true;
 
         partyPage.Dock = DockStyle.Fill;
+        boxPage.Dock = DockStyle.Fill;
         dexPage.Dock = DockStyle.Fill;
         setPage.Dock = DockStyle.Fill;
-        Controls.Add(partyPage); Controls.Add(dexPage); Controls.Add(setPage);
+        Controls.Add(partyPage); Controls.Add(boxPage); Controls.Add(dexPage); Controls.Add(setPage);
         partyPage.CreateControl(); dexPage.CreateControl(); setPage.CreateControl();
         partyPage.Owner = this; dexPage.Owner = this; setPage.Owner = this;
 
@@ -1978,17 +2161,20 @@ class Hud : Form
     public void SetTab(int idx)
     {
         activeTab = idx;
-        partyPage.ActiveTab = idx; dexPage.ActiveTab = idx; setPage.ActiveTab = idx;
+        partyPage.ActiveTab = idx; boxPage.ActiveTab = idx; dexPage.ActiveTab = idx; setPage.ActiveTab = idx;
         partyPage.Visible = idx == 0;
-        dexPage.Visible = idx == 1;
-        setPage.Visible = idx == 2;
+        boxPage.Visible = idx == 1;
+        dexPage.Visible = idx == 2;
+        setPage.Visible = idx == 3;
         if (idx == 0) partyPage.BringToFront();
-        if (idx == 1) dexPage.BringToFront();
-        if (idx == 2) setPage.BringToFront();
+        if (idx == 1) boxPage.BringToFront();
+        if (idx == 2) dexPage.BringToFront();
+        if (idx == 3) setPage.BringToFront();
         if (idx != 0) partyPage.SendToBack();
-        if (idx != 1) dexPage.SendToBack();
-        if (idx != 2) setPage.SendToBack();
-        partyPage.Invalidate(); dexPage.Invalidate(); setPage.Invalidate();
+        if (idx != 1) boxPage.SendToBack();
+        if (idx != 2) dexPage.SendToBack();
+        if (idx != 3) setPage.SendToBack();
+        partyPage.Invalidate(); boxPage.Invalidate(); dexPage.Invalidate(); setPage.Invalidate();
     }
 
     void Tick()
@@ -1997,10 +2183,12 @@ class Hud : Form
         {
             Bridge.RefreshEnemy();
             Bridge.RefreshBattle();
+            Bridge.RefreshBoxes();
             UpdateEnemyVisibility();
         }
         else Bridge.Enemy = null;
         if (activeTab == 0) partyPage.Invalidate();
+        if (activeTab == 1) boxPage.Invalidate();
         if (enemyForm.Visible) enemyForm.Invalidate();
     }
 
@@ -2300,7 +2488,7 @@ class Hud : Form
     {
         base.OnShown(e);
         int keep = activeTab;   // SetTab changes activeTab, so restore the original one
-        SetTab(1);
+        SetTab(2);
         dexPage.Preload();
         SetTab(keep);
     }
