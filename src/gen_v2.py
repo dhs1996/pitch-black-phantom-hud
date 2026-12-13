@@ -1755,7 +1755,9 @@ class BoxPanel : PageBase
         {
             if (list == null || list.Count == 0)
             {
-                g.DrawString(Bridge.Status == "" ? "这个盒子还没有宝可梦" : Bridge.Status, Theme.FSmall, brDim, 18, y);
+                int total = 0;
+                for (int bi = 0; bi < 14; bi++) if (Bridge.BoxMons[bi] != null) total += Bridge.BoxMons[bi].Count;
+                g.DrawString(total == 0 ? "请先在游戏里打开盒子界面" : "这个盒子还没有宝可梦", Theme.FSmall, brDim, 18, y);
                 g.Restore(st);
                 if (AutoScrollMinSize.Height != y + 30) AutoScrollMinSize = new Size(0, y + 30);
                 return;
@@ -2148,7 +2150,7 @@ class Hud : Form
         setPage.Dock = DockStyle.Fill;
         Controls.Add(partyPage); Controls.Add(boxPage); Controls.Add(dexPage); Controls.Add(setPage);
         partyPage.CreateControl(); dexPage.CreateControl(); setPage.CreateControl();
-        partyPage.Owner = this; dexPage.Owner = this; setPage.Owner = this;
+        partyPage.Owner = this; boxPage.Owner = this; dexPage.Owner = this; setPage.Owner = this;
 
         LoadSettings();
         SetTab(0);
@@ -2526,6 +2528,10 @@ class Hud : Form
             sb.AppendLine("enemyParty=" + Bridge.EnemyParty.Count + " enemy=" + (Bridge.Enemy != null ? 1 : 0) + " enemy2=" + (Bridge.Enemy2 != null ? 1 : 0));
             foreach (var ee in Bridge.EnemyParty)
                 sb.AppendLine(string.Format("  enemy Lv{0} HP {1}/{2}", ee.Level, ee.Hp, ee.MaxHp));
+            Bridge.RefreshBoxes();
+            sb.AppendLine("boxBase delta=" + (Bridge.PartyBase - Bridge.OffParty + Bridge.BoxOffset).ToString("X"));
+            for (int bi = 0; bi < 14; bi++)
+                sb.AppendLine("box" + (bi + 1) + "=" + (Bridge.BoxMons[bi] == null ? -1 : Bridge.BoxMons[bi].Count));
             foreach (var m in Bridge.Party)
                 sb.AppendLine(string.Format("  {0} Lv{1} HP {2}/{3}", Data.MonName(m.Code), m.Level, m.Hp, m.MaxHp));
             System.IO.File.WriteAllText(System.IO.Path.Combine(Application.StartupPath, "hud_dump.txt"), sb.ToString(), Encoding.UTF8);
