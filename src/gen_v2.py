@@ -936,25 +936,48 @@ static class Bridge
         long ewram = PartyBase - OffParty;
         var mem = new byte[0x40000];
         if (!ReadBytes(ewram, mem, mem.Length)) return -1;
-        int bestValid = 0;
-        long best = -1;
-        for (int o = 0; o + 30 * 80 <= mem.Length; o += 4)
+
+        // 1) find valid records to learn the 80-byte grid phase
+        var phaseCount = new int[80];
+        for (int o = 0; o + 80 <= mem.Length; o += 4)
         {
-            int valid = 0;
-            bool ok = true;
-            for (int i = 0; i < 30; i++)
-            {
-                int so = o + i * 80;
-                uint pid = U32(mem, so), otid = U32(mem, so + 4);
-                if (pid == 0 && otid == 0) continue;          // empty slot
-                Mon tmp;
-                if (!ParseBoxMon(mem, so, out tmp)) { ok = false; break; }
-                valid++;
-            }
-            if (!ok || valid < 2) continue;
-            if (valid > bestValid) { bestValid = valid; best = ewram + o; }
+            Mon tmp;
+            if (ParseBoxMon(mem, o, out tmp)) phaseCount[o % 80]++;
         }
-        return best;
+        int phase = 0;
+        for (int i = 1; i < 80; i++) if (phaseCount[i] > phaseCount[phase]) phase = i;
+        if (phaseCount[phase] < 2) return -1;
+
+        // 2) walk the grid from the phase, find the longest run of good-or-empty slots;
+        //    the PC storage array starts where that run starts (box 1, slot 0)
+        int slots = (mem.Length - phase) / 80;
+        var good = new bool[slots];
+        var hasMon = new bool[slots];
+        for (int i = 0; i < slots; i++)
+        {
+            int so = phase + i * 80;
+            uint pid = U32(mem, so), otid = U32(mem, so + 4);
+            if (pid == 0 && otid == 0) { good[i] = true; continue; }
+            Mon tmp;
+            if (ParseBoxMon(mem, so, out tmp)) { good[i] = true; hasMon[i] = true; }
+        }
+        int bestStart = -1, bestLen = 0, runStart = -1, runLen = 0, runMon = 0;
+        for (int i = 0; i <= slots; i++)
+        {
+            if (i < slots && good[i])
+            {
+                if (runStart < 0) { runStart = i; runLen = 0; runMon = 0; }
+                runLen++;
+                if (hasMon[i]) runMon++;
+            }
+            else if (runStart >= 0)
+            {
+                if (runLen >= 30 && runMon >= 2 && runLen > bestLen) { bestStart = runStart; bestLen = runLen; }
+                runStart = -1; runLen = 0; runMon = 0;
+            }
+        }
+        if (bestStart < 0) return -1;
+        return ewram + phase + bestStart * 80;
     }
 
     public static void RefreshBoxes()
@@ -2236,6 +2259,7 @@ class Hud : Form
         else Bridge.Enemy = null;
         if (activeTab == 0) partyPage.Invalidate();
         if (activeTab == 1) boxPage.Invalidate();
+
         if (enemyForm.Visible) enemyForm.Invalidate();
     }
 
