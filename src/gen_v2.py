@@ -486,6 +486,8 @@ static class Bridge
         new System.Collections.Generic.List<Mon>[14];
     public static long BattleBase = -1;   // gBattleMons; battler records 0x100 apart
     public static int EnemyActive;        // opponents actually on the field (1 or 2)
+    public static int PlayerSlotA = -1;   // party index of battler 0 (-1 = unknown)
+    public static int PlayerSlotB = -1;   // party index of battler 1 (doubles)
     public static string Status = "";
 
     // memory offsets, configurable per ROM version (see the settings page)
@@ -887,6 +889,26 @@ static class Bridge
             if (sp >= 1 && sp <= 0x19B && hp > 0) n++;
         }
         EnemyActive = n;
+
+        PlayerSlotA = -1; PlayerSlotB = -1;
+        for (int i = 0; i < 2; i++)
+        {
+            int sp = b[i * 0x100] | (b[i * 0x100 + 1] << 8);
+            int hp = b[i * 0x100 + 0x28] | (b[i * 0x100 + 0x29] << 8);
+            int lv = b[i * 0x100 + 0x2A];
+            if (sp < 1 || sp > 0x19B || hp <= 0) continue;
+            int found = -1, loose = -1;
+            for (int pi = 0; pi < Party.Count; pi++)
+            {
+                if (Party[pi].Code != sp) continue;
+                if (loose < 0 && Party[pi].Hp > 0) loose = pi;
+                if (Party[pi].Level == lv) { found = pi; break; }
+            }
+            if (found < 0) found = loose;
+            if (found < 0) continue;
+            if (i == 0) PlayerSlotA = found; else PlayerSlotB = found;
+            if (PlayerSlotA == PlayerSlotB) PlayerSlotB = -1;
+        }
     }
 
     public static Mon ViewEnemy()
@@ -1520,8 +1542,10 @@ class PartyPanel : PageBase
         using (var brText = new SolidBrush(Theme.Text))
         using (var brDim = new SolidBrush(Theme.Dim))
         {
+            int slotNo = 0;
             foreach (var m in Bridge.Party)
             {
+                slotNo++;
                 // same numbers as the dex "上限" column: final evolution base stats
                 int[] bs;
                 int[] fin;
@@ -1541,9 +1565,10 @@ class PartyPanel : PageBase
                 Theme.FillRound(g, Theme.Card, card, 10);
                 Theme.StrokeRound(g, Theme.Line, card, 10, 1.4f);
 
+
                 int cy = y + 6;
                 float hpLabelX = 0;
-                string nameLine = Data.MonName(m.Code) + "  Lv" + m.Level;
+                string nameLine = slotNo + "号位 " + Data.MonName(m.Code) + "  Lv" + m.Level;
                 string nmOnly = Data.MonName(m.Code);
                 string lvOnly = "Lv" + m.Level;
                 float nameEnd;
@@ -1811,8 +1836,15 @@ class EnemyForm : Form
         }
 
         var actives = new List<Mon>();
-        if (Bridge.Party.Count > 0) actives.Add(Bridge.Party[0]);
-        if (Data.ShowDouble && Bridge.Party.Count > 1 && Bridge.Party[1].Hp > 0) actives.Add(Bridge.Party[1]);
+        var activeIdx = new List<int>();
+        int ia = Bridge.PlayerSlotA >= 0 && Bridge.PlayerSlotA < Bridge.Party.Count ? Bridge.PlayerSlotA : 0;
+        if (Bridge.Party.Count > 0) { actives.Add(Bridge.Party[ia]); activeIdx.Add(ia); }
+        int ib = Bridge.PlayerSlotB;
+        if (ib >= 0 && ib < Bridge.Party.Count && ib != ia && Bridge.Party[ib].Hp > 0)
+        {
+            actives.Add(Bridge.Party[ib]);
+            activeIdx.Add(ib);
+        }
         int moveCount = 0;
         foreach (var am in actives)
             foreach (var mid in am.Moves4) if (mid != 0) moveCount++;
@@ -1910,7 +1942,7 @@ class EnemyForm : Form
                 var atkMon = actives[ai];
                 using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, card.X + 8, cy, card.Right - 8, cy);
                 cy += 4;
-                string who = ai == 0 ? "队首 " : "二号 ";
+                string who = (activeIdx[ai] + 1) + "号位 ";
                 g.DrawString(who + Data.MonName(atkMon.Code) + " 的招式", Theme.FSmall, brDim, card.X + 10, cy);
                 cy += 16;
                 foreach (var mid in atkMon.Moves4)
@@ -2844,6 +2876,19 @@ class Hud : Form
             foreach (var ee in Bridge.EnemyParty)
                 sb.AppendLine(string.Format("  enemy Lv{0} HP {1}/{2}", ee.Level, ee.Hp, ee.MaxHp));
             Bridge.RefreshBoxes();
+            if (Bridge.BattleBase > 0)
+            {
+                var bb = new byte[0x400];
+                if (Bridge.ReadBytes(Bridge.BattleBase, bb, bb.Length))
+                    for (int bi = 0; bi < 4; bi++)
+                    {
+                        int sp = bb[bi * 256] | (bb[bi * 256 + 1] << 8);
+                        int hp = bb[bi * 256 + 0x28] | (bb[bi * 256 + 0x29] << 8);
+                        int mx = bb[bi * 256 + 0x2C] | (bb[bi * 256 + 0x2D] << 8);
+                        int lv = bb[bi * 256 + 0x2A];
+                        sb.AppendLine("battler" + bi + " sp=" + sp + " hp=" + hp + "/" + mx + " lv=" + lv);
+                    }
+            }
             sb.AppendLine("boxBase=0x" + Bridge.BoxBase.ToString("X") + " fresh=" + Bridge.BoxesFresh + " src=" + Bridge.BoxSource + " sav=" + Bridge.SavPath);
             for (int bi = 0; bi < 14; bi++)
                 sb.AppendLine("box" + (bi + 1) + "=" + (Bridge.BoxMons[bi] == null ? -1 : Bridge.BoxMons[bi].Count));
