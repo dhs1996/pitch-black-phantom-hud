@@ -462,6 +462,8 @@ static class Bridge
     public static List<Mon> Party = new List<Mon>();
     public static Mon Enemy;
     public static Mon Enemy2;
+    public static List<Mon> EnemyParty = new List<Mon>();
+    public static int EnemySelect;
     public static string Status = "";
 
     // memory offsets, configurable per ROM version (see the settings page)
@@ -807,6 +809,25 @@ static class Bridge
             Mon m2;
             if (ParseMon(probe2, 0, out m2) && m2.Hp > 0 && m2.Level > 0) Enemy2 = m2;
         }
+
+        // the whole opposing team, so the window can list the ones still on the bench
+        EnemyParty = new List<Mon>();
+        for (int s = 0; s < 6; s++)
+        {
+            var eb = new byte[100];
+            if (!ReadBytes(PartyBase + OffEnemy + s * 100, eb, 100)) break;
+            Mon em;
+            if (!ParseMon(eb, 0, out em)) continue;
+            EnemyParty.Add(em);
+        }
+        if (EnemySelect >= EnemyParty.Count) EnemySelect = 0;
+    }
+
+    public static Mon ViewEnemy()
+    {
+        if (EnemyParty == null || EnemyParty.Count == 0) return Enemy;
+        if (EnemySelect < 0 || EnemySelect >= EnemyParty.Count) return EnemyParty[0];
+        return EnemyParty[EnemySelect];
     }
 
     public static bool ReadPos(out int x, out int y)
@@ -1304,7 +1325,7 @@ class EnemyForm : Form
         TopMost = true;
         ShowInTaskbar = false;
         BackColor = Theme.Bg;
-        Width = 600; Height = 240;
+        Width = 750; Height = 240;
         StartPosition = FormStartPosition.Manual;
         Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - 640, 120);
         DoubleBuffered = true;
@@ -1320,7 +1341,20 @@ class EnemyForm : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        // start a native window move; works regardless of hit-testing quirks
+        // clicking the opposing team list selects a Pokémon instead of dragging the window
+        if (Slot == 0 && Bridge.EnemyParty.Count > 1)
+        {
+            int listW = 150;
+            int cardH = Height - 44;
+            int lx = Width - 8 - listW;
+            if (e.X >= lx && e.X <= lx + listW - 6 && e.Y >= 36 && e.Y < 36 + cardH)
+            {
+                int idx = (e.Y - 36 - 20) / 26;
+                if (idx >= 0 && idx < Bridge.EnemyParty.Count) Bridge.EnemySelect = idx;
+                Invalidate();
+                return;
+            }
+        }
         ReleaseCapture();
         SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
     }
@@ -1340,7 +1374,7 @@ class EnemyForm : Form
         using (var br = new SolidBrush(Theme.Panel)) g.FillRectangle(br, 0, 0, Width, 30);
         using (var br = new SolidBrush(Theme.Line)) g.FillRectangle(br, 0, 29, Width, 1);
 
-        var en = Slot == 0 ? Bridge.Enemy : Bridge.Enemy2;
+        var en = Slot == 0 ? Bridge.ViewEnemy() : Bridge.Enemy2;
         if (en == null)
         {
             using (var b = new SolidBrush(Color.FromArgb(255, 235, 222)))
@@ -1381,7 +1415,8 @@ class EnemyForm : Form
         foreach (var am in actives)
             foreach (var mid in am.Moves4) if (mid != 0) moveCount++;
         int cardH = 106 + moveCount * 17 + (actives.Count - 1) * 20;
-        var card = new Rectangle(8, 36, Width - 16, cardH);
+        int listW = (Slot == 0 && Bridge.EnemyParty.Count > 1) ? 150 : 0;
+        var card = new Rectangle(8, 36, Width - 16 - listW, cardH);
         Theme.FillRound(g, Theme.Card, card, 10);
         Theme.StrokeRound(g, Theme.Line, card, 10, 1.4f);
 
@@ -1396,7 +1431,7 @@ class EnemyForm : Form
             string natE2 = (natE[1] == "" && natE[2] == "") ? natE[0] : natE[0] + "(+" + natE[1] + " −" + natE[2] + ")";
             string abilTxt2 = "特性 " + Data.AbilName(en.Code, en.AbilSlot) + "  性格 " + natE2;
             float abilX2 = tx + 6;
-            float starX2 = Width - 240;
+            float starX2 = card.Right - 96;
             g.DrawString(abilTxt2, Theme.FSmall, brDim, abilX2, cy + 1);
             if (Data.ShowAi && Data.IsBestAbility(en))
             {
@@ -1501,6 +1536,44 @@ class EnemyForm : Form
                 }
             }
         }
+
+        // opposing team list on the right; click a row to inspect that Pokémon
+        if (listW > 0)
+        {
+            int lx = card.Right + 6, ly = card.Y;
+            int lh = Math.Min(card.Height, Bridge.EnemyParty.Count * 26 + 8);
+            var panel = new Rectangle(lx, ly, listW - 6, lh);
+            Theme.FillRound(g, Theme.Card, panel, 8);
+            Theme.StrokeRound(g, Theme.Line, panel, 8, 1.2f);
+            using (var bd = new SolidBrush(Theme.Dim))
+                g.DrawString("对方队伍", Theme.FSmall, bd, lx + 8, ly + 4);
+            for (int i = 0; i < Bridge.EnemyParty.Count && i < 6; i++)
+            {
+                var eo = Bridge.EnemyParty[i];
+                int ry = ly + 20 + i * 26;
+                if (ry + 24 > panel.Bottom) break;
+                bool sel = i == Bridge.EnemySelect;
+                var row = new Rectangle(lx + 4, ry, panel.Width - 8, 24);
+                if (sel) Theme.FillRound(g, Color.FromArgb(226, 214, 190), row, 6);
+                using (var bn = new SolidBrush(sel ? Theme.Text : Theme.Dim))
+                    g.DrawString(Data.MonName(eo.Code), Theme.FSmall, bn, row.X + 6, row.Y + 2);
+                float tpx = row.X + 52;
+                foreach (var tpn in Data.TypeOf(eo.Code).Split('/'))
+                {
+                    using (var bt = new SolidBrush(Theme.TypeColor(tpn)))
+                        g.DrawString(tpn, Theme.FSmall, bt, tpx, row.Y + 2);
+                    tpx += g.MeasureString(tpn, Theme.FSmall).Width + 1;
+                }
+                using (var bl = new SolidBrush(Theme.Dim))
+                    g.DrawString("Lv" + eo.Level, Theme.FSmall, bl, row.X + 6, row.Y + 12);
+                int hw = 44;
+                var hb = new Rectangle(row.Right - hw - 6, row.Y + 12, hw, 6);
+                Theme.FillRound(g, Color.FromArgb(224, 216, 198), hb, 3);
+                int fw = eo.MaxHp > 0 ? Math.Max(0, Math.Min(hw, eo.Hp * hw / eo.MaxHp)) : 0;
+                if (fw > 1) Theme.FillRound(g, Theme.HpColor(eo.Hp, eo.MaxHp), new Rectangle(hb.X, hb.Y, fw, hb.Height), 3);
+            }
+        }
+
         Height = card.Bottom + 8;
     }
 }
@@ -2214,6 +2287,9 @@ class Hud : Form
             sb.AppendLine(Bridge.DumpLog.ToString());
             sb.AppendLine(Bridge.DumpRanges());
             sb.AppendLine("chosen partyBase=0x" + Bridge.PartyBase.ToString("X"));
+            sb.AppendLine("enemyParty=" + Bridge.EnemyParty.Count + " enemy=" + (Bridge.Enemy != null ? 1 : 0) + " enemy2=" + (Bridge.Enemy2 != null ? 1 : 0));
+            foreach (var ee in Bridge.EnemyParty)
+                sb.AppendLine(string.Format("  enemy Lv{0} HP {1}/{2}", ee.Level, ee.Hp, ee.MaxHp));
             foreach (var m in Bridge.Party)
                 sb.AppendLine(string.Format("  {0} Lv{1} HP {2}/{3}", Data.MonName(m.Code), m.Level, m.Hp, m.MaxHp));
             System.IO.File.WriteAllText(System.IO.Path.Combine(Application.StartupPath, "hud_dump.txt"), sb.ToString(), Encoding.UTF8);
