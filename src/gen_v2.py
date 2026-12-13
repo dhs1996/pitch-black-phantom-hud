@@ -478,6 +478,7 @@ static class Bridge
     public static int EnemySelect;
     public const int BoxOffset = 0x29814;   // historic offset, kept for reference
     public static long BoxBase = -1;        // located at runtime
+    public static bool BoxesFresh;          // last RefreshBoxes actually read memory
     public static readonly System.Collections.Generic.List<Mon>[] BoxMons =
         new System.Collections.Generic.List<Mon>[14];
     public static long BattleBase = -1;   // gBattleMons; battler records 0x100 apart
@@ -982,12 +983,12 @@ static class Bridge
 
     public static void RefreshBoxes()
     {
-        if (PartyBase < 0) return;
+        if (PartyBase < 0) { BoxesFresh = false; return; }
         if (BoxBase < 0) BoxBase = FindBoxBase();
-        if (BoxBase < 0) return;
+        if (BoxBase < 0) { BoxesFresh = false; return; }
         long start = BoxBase;
         var buf = new byte[14 * 30 * 80];
-        if (!ReadBytes(start, buf, buf.Length)) { BoxBase = -1; return; }
+        if (!ReadBytes(start, buf, buf.Length)) { BoxBase = -1; BoxesFresh = false; return; }
         for (int bx = 0; bx < 14; bx++)
         {
             var list = new System.Collections.Generic.List<Mon>();
@@ -998,6 +999,7 @@ static class Bridge
             }
             BoxMons[bx] = list;
         }
+        BoxesFresh = true;
     }
 
     public static bool ReadPos(out int x, out int y)
@@ -1813,6 +1815,11 @@ class BoxPanel : PageBase
                 g.Restore(st);
                 if (AutoScrollMinSize.Height != y + 30) AutoScrollMinSize = new Size(0, y + 30);
                 return;
+            }
+            if (!Bridge.BoxesFresh && list.Count > 0)
+            {
+                using (var bs = new SolidBrush(Color.FromArgb(176, 96, 20)))
+                    g.DrawString("（上次读取，当前不在盒子界面）", Theme.FSmall, bs, 18, y - 18);
             }
             foreach (var m in list)
             {
