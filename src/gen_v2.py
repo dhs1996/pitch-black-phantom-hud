@@ -361,6 +361,7 @@ static class Data
         return string.Join("、", parts.ToArray());
     }
     public static bool ShowAi;   // 设置页「智能抓捕分析」开关，默认关
+    public static bool ShowDouble;             // show the second opponent (double battles)
     public static bool ShowEnemyItem = true;   // 设置页「显示对手携带物品」开关
 
     public static readonly Dictionary<string, int> AbilPts = new Dictionary<string, int>
@@ -460,6 +461,7 @@ static class Bridge
     public static long EnemyAddr = -1;
     public static List<Mon> Party = new List<Mon>();
     public static Mon Enemy;
+    public static Mon Enemy2;
     public static string Status = "";
 
     // memory offsets, configurable per ROM version (see the settings page)
@@ -794,9 +796,17 @@ static class Bridge
         var probe = new byte[100];
         if (!ReadBytes(PartyBase + OffEnemy, probe, 100)) { Enemy = null; EnemyRaw = null; return; }
         Mon m;
-        if (!ParseMon(probe, 0, out m)) { Enemy = null; EnemyRaw = null; return; }
+        if (!ParseMon(probe, 0, out m)) { Enemy = null; EnemyRaw = null; Enemy2 = null; return; }
         Enemy = m;
         EnemyRaw = probe;
+
+        Enemy2 = null;
+        var probe2 = new byte[100];
+        if (ReadBytes(PartyBase + OffEnemy + 100, probe2, 100))
+        {
+            Mon m2;
+            if (ParseMon(probe2, 0, out m2) && m2.Hp > 0 && m2.Level > 0) Enemy2 = m2;
+        }
     }
 
     public static bool ReadPos(out int x, out int y)
@@ -1299,6 +1309,7 @@ class EnemyForm : Form
         Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - 640, 120);
         DoubleBuffered = true;
     }
+    public int Slot;
     public Action Moved;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -1329,7 +1340,7 @@ class EnemyForm : Form
         using (var br = new SolidBrush(Theme.Panel)) g.FillRectangle(br, 0, 0, Width, 30);
         using (var br = new SolidBrush(Theme.Line)) g.FillRectangle(br, 0, 29, Width, 1);
 
-        var en = Bridge.Enemy;
+        var en = Slot == 0 ? Bridge.Enemy : Bridge.Enemy2;
         if (en == null)
         {
             using (var b = new SolidBrush(Color.FromArgb(255, 235, 222)))
@@ -1698,6 +1709,7 @@ class SettingsPanel : PageBase
     public readonly Button btnSaveAs = new Button();
     public readonly CheckBox chkAi = new CheckBox();
     public readonly CheckBox chkItem = new CheckBox();
+    public readonly CheckBox chkDouble = new CheckBox();
 
     public SettingsPanel()
     {
@@ -1719,6 +1731,9 @@ class SettingsPanel : PageBase
         chkAi.Location = new Point(16, 126);
         chkItem.Text = "显示对手携带物品"; chkItem.ForeColor = Theme.Text; chkItem.AutoSize = true;
         chkItem.Location = new Point(16, 152);
+        chkDouble.Text = "双打：显示第二个对手"; chkDouble.ForeColor = Theme.Text; chkDouble.AutoSize = true;
+        chkDouble.Location = new Point(16, 178);
+        Controls.Add(chkDouble);
         var tip = new Label(); tip.ForeColor = Theme.Dim; tip.AutoSize = true; tip.Location = new Point(16, 140);
         tip.Text = "路径留空则自动查找 mGBA。保存后下一次启动生效。";
 
@@ -1769,12 +1784,13 @@ class SettingsPanel : PageBase
         showEnemy.Top = 118;
         chkAi.Top = 146;
         chkItem.Top = 174;
-        tip.Top = 204;
-        lblW.Top = 234; numW.Top = 230; lblH.Top = 234; numH.Top = 230; lblHint.Top = 234;
-        lblOff.Top = 268; cboProfile.Top = 264; txtProfileName.Top = 264; btnSaveAs.Top = 263;
-        offParty.Top = 296; offEnemy.Top = 296; offLevel.Top = 296; offPos.Top = 296;
-        lo.Top = 299; lo2.Top = 299; lo3.Top = 299; lo4.Top = 299;
-        apply.Top = 332;
+        chkDouble.Top = 202;
+        tip.Top = 228;
+        lblW.Top = 258; numW.Top = 254; lblH.Top = 258; numH.Top = 254; lblHint.Top = 258;
+        lblOff.Top = 292; cboProfile.Top = 288; txtProfileName.Top = 288; btnSaveAs.Top = 287;
+        offParty.Top = 320; offEnemy.Top = 320; offLevel.Top = 320; offPos.Top = 320;
+        lo.Top = 323; lo2.Top = 323; lo3.Top = 323; lo4.Top = 323;
+        apply.Top = 356;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1790,6 +1806,8 @@ class Hud : Form
     readonly DexPanel dexPage = new DexPanel();
     readonly SettingsPanel setPage = new SettingsPanel();
     readonly EnemyForm enemyForm = new EnemyForm();
+    readonly EnemyForm enemyForm2 = new EnemyForm();
+    int enemy2AtX = int.MinValue, enemy2AtY = int.MinValue;
     readonly Timer timer = new Timer();
     int activeTab;
     int battleX = -1, battleY = -1;
@@ -1865,12 +1883,13 @@ class Hud : Form
         if (WindowState == FormWindowState.Minimized)
         {
             enemyForm.Visible = false;
+            enemyForm2.Visible = false;
             Bridge.FightActive = false;
             return;
         }
         var en = Bridge.Enemy;
         Bridge.FightActive = false;
-        if (en == null) { enemyForm.Visible = false; return; }
+        if (en == null) { enemyForm.Visible = false; enemyForm2.Visible = false; return; }
         int px, py;
 
         // A leftover record from the last battle survives in memory, so on the first tick we
@@ -1894,12 +1913,36 @@ class Hud : Form
         {
             hiddenPid = en.Pid; battleX = -1;
             enemyForm.Visible = false;
+            enemyForm2.Visible = false;
             return;
         }
-        if (en.Pid == hiddenPid) { enemyForm.Visible = false; return; }
+        if (en.Pid == hiddenPid) { enemyForm.Visible = false; enemyForm2.Visible = false; return; }
         Bridge.FightActive = true;
         battleX = px; battleY = py;
         enemyForm.Visible = setPage.showEnemy.Checked;
+
+        // double battle: second opponent in its own window, kept just under the first
+        bool show2 = enemyForm.Visible && Data.ShowDouble && Bridge.Enemy2 != null;
+        enemyForm2.Visible = show2;
+        if (show2)
+        {
+            var screen = Screen.FromControl(enemyForm).WorkingArea;
+            int wantX = enemyForm.Left, wantY = enemyForm.Bottom + 8;
+            if (wantY + enemyForm2.Height > screen.Bottom)
+            {
+                wantX = enemyForm.Right + 8;
+                wantY = Math.Max(screen.Top, enemyForm.Top);
+                if (wantX + enemyForm2.Width > screen.Right)
+                {
+                    wantX = Math.Max(screen.Left, enemyForm.Left - enemyForm2.Width - 8);
+                }
+            }
+            if (wantX != enemy2AtX || wantY != enemy2AtY)
+            {
+                enemyForm2.Location = new Point(wantX, wantY);
+                enemy2AtX = wantX; enemy2AtY = wantY;
+            }
+        }
         if (enemyForm.Visible && !enemyForm.IsDisposed && enemyX == int.MinValue)
         {
             enemyForm.Location = new Point(Location.X, Location.Y + Height + 8);
@@ -1948,6 +1991,7 @@ class Hud : Form
         bool show = true;
         bool aiOn = false;
         bool itemOn = true;
+        bool dblOn = false;
         string exe = "";
         int cfgW = 0, cfgH = 0;
         var names = new List<string>();
@@ -1963,6 +2007,7 @@ class Hud : Form
                     if (k == "showEnemy") show = v == "1";
                     if (k == "aiAnalysis") aiOn = v != "0";
                     if (k == "enemyItem") itemOn = v != "0";
+                    if (k == "enemy2") dblOn = v == "1";
                     if (k == "emulator") exe = v;
                     int iv;
                     if (k == "mainX" && int.TryParse(v, out iv)) mainX = iv;
@@ -2025,12 +2070,16 @@ class Hud : Form
         dexPage.ApplyAiVisibility();
         setPage.chkItem.Checked = itemOn;
         Data.ShowEnemyItem = itemOn;
+        setPage.chkDouble.Checked = dblOn;
+        Data.ShowDouble = dblOn;
         setPage.exePath.Text = exe;
         if (cfgW > 0) { Width = cfgW; setPage.numW.Value = cfgW; }
         if (cfgH > 0) { Height = cfgH; setPage.numH.Value = cfgH; }
         if (mainX != int.MinValue && mainY != int.MinValue) Location = new Point(mainX, mainY);
         if (enemyX != int.MinValue && enemyY != int.MinValue) enemyForm.Location = new Point(enemyX, enemyY);
         enemyForm.Moved = SaveSettings;
+        enemyForm2.Slot = 1;
+        enemyForm2.Visible = false;
         if (exe.Length > 0)
         {
             try { Bridge.ProcName = System.IO.Path.GetFileNameWithoutExtension(exe); } catch { }
@@ -2040,6 +2089,7 @@ class Hud : Form
         setPage.showEnemy.CheckedChanged += (s2, e2) => SaveSettings();
         setPage.chkAi.CheckedChanged += (s2, e2) => { Data.ShowAi = setPage.chkAi.Checked; dexPage.ApplyAiVisibility(); SaveSettings(); };
         setPage.chkItem.CheckedChanged += (s2, e2) => { Data.ShowEnemyItem = setPage.chkItem.Checked; SaveSettings(); };
+        setPage.chkDouble.CheckedChanged += (s2, e2) => { Data.ShowDouble = setPage.chkDouble.Checked; SaveSettings(); };
         setPage.cboProfile.SelectedIndexChanged += (s2, e2) =>
         {
             if (loadingSettings) return;
@@ -2097,6 +2147,7 @@ class Hud : Form
             sb.AppendLine("showEnemy=" + (setPage.showEnemy.Checked ? "1" : "0"));
             sb.AppendLine("aiAnalysis=" + (setPage.chkAi.Checked ? "1" : "0"));
             sb.AppendLine("enemyItem=" + (setPage.chkItem.Checked ? "1" : "0"));
+            sb.AppendLine("enemy2=" + (setPage.chkDouble.Checked ? "1" : "0"));
             sb.AppendLine("mainX=" + Location.X);
             sb.AppendLine("mainY=" + Location.Y);
             sb.AppendLine("mainW=" + (int)setPage.numW.Value);
