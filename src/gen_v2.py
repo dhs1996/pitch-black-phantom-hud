@@ -807,7 +807,9 @@ static class Bridge
         if (ReadBytes(PartyBase + OffEnemy + 100, probe2, 100))
         {
             Mon m2;
-            if (ParseMon(probe2, 0, out m2) && m2.Hp > 0 && m2.Level > 0) Enemy2 = m2;
+            // a real second opponent must be a different Pokémon; a duplicated record is a
+            // leftover of an older battle and must not spawn a phantom window
+            if (ParseMon(probe2, 0, out m2) && m2.Hp > 0 && m2.Level > 0 && m2.Pid != Enemy.Pid) Enemy2 = m2;
         }
 
         // the whole opposing team, so the window can list the ones still on the bench
