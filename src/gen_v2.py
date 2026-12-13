@@ -151,8 +151,46 @@ static class Data
         return (name != null && AbilPts.TryGetValue(name, out p)) ? p : 0;
     }
 
+    static readonly Dictionary<string, string> AbilCat = new Dictionary<string, string>
+    {
+        { "大力士", "进攻" }, { "瑜伽之力", "进攻" }, { "舍身", "进攻" }, { "技术高手", "进攻" },
+        { "坚硬爪子", "进攻" }, { "变幻自如", "进攻" }, { "猛火", "进攻" }, { "激流", "进攻" },
+        { "茂盛", "进攻" }, { "虫之预感", "进攻" },
+        { "威吓", "防守" }, { "浮游", "防守" }, { "再生力", "防守" }, { "自然回复", "防守" },
+        { "魔法反射", "防守" }, { "毛皮大衣", "防守" }, { "多重鳞片", "防守" }, { "坚硬", "防守" },
+        { "结实", "防守" }, { "引火", "防守" }, { "蓄水", "防守" }, { "蓄电", "防守" },
+        { "避雷针", "防守" }, { "神奇守护", "防守" }, { "孢子", "防守" }, { "脱皮", "防守" },
+        { "精神力", "防守" }, { "静电", "防守" },
+        { "加速", "速度" }, { "恶作剧之心", "速度" },
+        { "同步", "防守" }, { "复制", "进攻" }, { "锐利目光", "进攻" },
+        { "无防守", "进攻" }, { "逃足", "速度" }, { "蹒跚", "速度" },
+        { "懒惰", "防守" }, { "慢启动", "进攻" }, { "笨拙", "防守" }, { "心情不定", "进攻" }
+    };
+
+    // 性格方向：加攻 -> 进攻；加防 -> 防守；加速 -> 速度；中性 -> 空
+    static string NatureDir(Mon m)
+    {
+        int ni = ((m.Nature % 25) + 25) % 25;
+        string up = Natures[ni][1];
+        if (up == "物攻" || up == "特攻") return "进攻";
+        if (up == "物防" || up == "特防") return "防守";
+        if (up == "速度") return "速度";
+        return "";
+    }
+
+    static string CatOf(string abil)
+    {
+        string c;
+        return AbilCat.TryGetValue(abil, out c) ? c : "";
+    }
+
+    public static bool IsBestAbility(Mon m)
+    {
+        return IsBestAbility(m.Code, AbilName(m.Code, m.AbilSlot), m);
+    }
+
     // true when this ability scores strictly better than the species' other abilities
-    public static bool IsBestAbility(int code, string current)
+    public static bool IsBestAbility(int code, string current, Mon owner)
     {
         int nat;
         if (!NatMap.TryGetValue(code, out nat)) return false;
@@ -169,7 +207,18 @@ static class Data
             if (AbilPoints(a) > bestOther) bestOther = AbilPoints(a);
         }
         if (!hasOther) return false;
-        return mine > bestOther;
+        if (mine > bestOther) return true;
+        if (mine < bestOther) return false;
+
+        // tie with the best alternative: fall back to the nature's direction
+        string dir = owner != null ? NatureDir(owner) : "";
+        if (dir.Length == 0 && owner != null)
+        {
+            int[] f;
+            if (FinalStats.TryGetValue(code, out f) && f[1] >= 90 && f[2] >= 90) dir = "进攻";
+        }
+        if (dir.Length == 0) return false;
+        return CatOf(current) == dir;
     }
 
     public static int CodeOf(string name)
@@ -1078,7 +1127,7 @@ class PartyPanel : PageBase
                     g.DrawString(abilTxt, Theme.FSmall, brDim,
                         new RectangleF(abilX, cy + 1, Math.Max(30, itemX - abilX - 8), 16), sf2);
                 }
-                if (Data.ShowAi && Data.IsBestAbility(m.Code, Data.AbilName(m.Code, m.AbilSlot)))
+                if (Data.ShowAi && Data.IsBestAbility(m))
                 {
                     float bx = abilX + g.MeasureString(abilTxt, Theme.FSmall).Width - 1f;
                     if (bx + 44 < itemX)
@@ -1236,7 +1285,7 @@ class EnemyForm : Form
             float abilX2 = tx + 6;
             float starX2 = Width - 240;
             g.DrawString(abilTxt2, Theme.FSmall, brDim, abilX2, cy + 1);
-            if (Data.ShowAi && Data.IsBestAbility(en.Code, Data.AbilName(en.Code, en.AbilSlot)))
+            if (Data.ShowAi && Data.IsBestAbility(en))
             {
                 float bx2 = abilX2 + g.MeasureString(abilTxt2, Theme.FSmall).Width - 1f;
                 using (var b = new SolidBrush(Theme.Good))
