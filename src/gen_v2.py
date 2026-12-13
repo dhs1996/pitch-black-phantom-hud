@@ -476,7 +476,8 @@ static class Bridge
     public static Mon Enemy2;
     public static List<Mon> EnemyParty = new List<Mon>();
     public static int EnemySelect;
-    public const int BoxOffset = 0x29814;   // PC storage relative to the EWRAM allocation base
+    public const int BoxOffset = 0x29814;   // historic offset, kept for reference
+    public static long BoxBase = -1;        // located at runtime
     public static readonly System.Collections.Generic.List<Mon>[] BoxMons =
         new System.Collections.Generic.List<Mon>[14];
     public static long BattleBase = -1;   // gBattleMons; battler records 0x100 apart
@@ -930,12 +931,40 @@ static class Bridge
         return true;
     }
 
+    static long FindBoxBase()
+    {
+        long ewram = PartyBase - OffParty;
+        var mem = new byte[0x40000];
+        if (!ReadBytes(ewram, mem, mem.Length)) return -1;
+        int bestValid = 0;
+        long best = -1;
+        for (int o = 0; o + 30 * 80 <= mem.Length; o += 4)
+        {
+            int valid = 0;
+            bool ok = true;
+            for (int i = 0; i < 30; i++)
+            {
+                int so = o + i * 80;
+                uint pid = U32(mem, so), otid = U32(mem, so + 4);
+                if (pid == 0 && otid == 0) continue;          // empty slot
+                Mon tmp;
+                if (!ParseBoxMon(mem, so, out tmp)) { ok = false; break; }
+                valid++;
+            }
+            if (!ok || valid < 2) continue;
+            if (valid > bestValid) { bestValid = valid; best = ewram + o; }
+        }
+        return best;
+    }
+
     public static void RefreshBoxes()
     {
         if (PartyBase < 0) return;
-        long start = PartyBase - OffParty + BoxOffset;
+        if (BoxBase < 0) BoxBase = FindBoxBase();
+        if (BoxBase < 0) return;
+        long start = BoxBase;
         var buf = new byte[14 * 30 * 80];
-        if (!ReadBytes(start, buf, buf.Length)) return;
+        if (!ReadBytes(start, buf, buf.Length)) { BoxBase = -1; return; }
         for (int bx = 0; bx < 14; bx++)
         {
             var list = new System.Collections.Generic.List<Mon>();
