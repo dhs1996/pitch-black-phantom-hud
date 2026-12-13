@@ -479,6 +479,9 @@ static class Bridge
     public const int BoxOffset = 0x29814;   // historic offset, kept for reference
     public static long BoxBase = -1;        // located at runtime
     public static bool BoxesFresh;          // last RefreshBoxes actually read memory
+    public static string SavPath = "";
+    public static string BoxSource = "";    // "live" or "save"
+    static DateTime saveStamp = DateTime.MinValue;
     public static readonly System.Collections.Generic.List<Mon>[] BoxMons =
         new System.Collections.Generic.List<Mon>[14];
     public static long BattleBase = -1;   // gBattleMons; battler records 0x100 apart
@@ -932,6 +935,93 @@ static class Bridge
         return true;
     }
 
+    static bool LoadBoxesFromSave()
+    {
+        if (SavPath == null || SavPath.Length == 0 || !System.IO.File.Exists(SavPath)) return false;
+        DateTime stamp;
+        try { stamp = System.IO.File.GetLastWriteTime(SavPath); } catch { return false; }
+        if (stamp == saveStamp && BoxMons[0] != null && BoxMons[0].Count > 0) return true;
+        byte[] d;
+        try { d = System.IO.File.ReadAllBytes(SavPath); } catch { return false; }
+        if (d.Length < 14 * 0x1000 * 2) return false;
+
+        int bestSlot = -1;
+        uint bestCnt = 0;
+        for (int slot = 0; slot < 2; slot++)
+        {
+            int off0 = slot * 14 * 0x1000;
+            if (U32(d, off0 + 0xFF8) != 0x08012025) continue;
+            uint cnt = U32(d, off0 + 0xFFC);
+            if (bestSlot < 0 || cnt > bestCnt) { bestSlot = slot; bestCnt = cnt; }
+        }
+        if (bestSlot < 0) return false;
+
+        var parts = new byte[14][];
+        for (int sid = 0; sid < 14; sid++)
+        {
+            int off = bestSlot * 14 * 0x1000 + sid * 0x1000;
+            if (U32(d, off + 0xFF8) != 0x08012025) return false;
+            int id = U16(d, off + 0xFF4);
+            if (id < 0 || id > 13) return false;
+            var part = new byte[0xFF4];
+            Array.Copy(d, off, part, 0, 0xFF4);
+            parts[id] = part;
+        }
+
+        const int CHUNK = 0xFF4;
+        var blob = new byte[9 * CHUNK];
+        for (int i = 0; i < 9; i++) Array.Copy(parts[5 + i], 0, blob, i * CHUNK, CHUNK);
+
+        var phaseCount = new int[80];
+        for (int o = 0; o + 80 <= blob.Length; o += 4)
+        {
+            Mon tmp;
+            if (ParseBoxMon(blob, o, out tmp)) phaseCount[o % 80]++;
+        }
+        int phase = 0;
+        for (int i = 1; i < 80; i++) if (phaseCount[i] > phaseCount[phase]) phase = i;
+        if (phaseCount[phase] < 1) return false;
+
+        int found = -1;
+        for (int o = phase; o + 30 * 80 <= blob.Length; o += 80)
+        {
+            int mon = 0;
+            bool ok = true;
+            for (int i = 0; i < 30; i++)
+            {
+                int so = o + i * 80;
+                if (U32(blob, so) == 0 && U32(blob, so + 4) == 0) continue;
+                Mon tmp;
+                if (!ParseBoxMon(blob, so, out tmp)) { ok = false; break; }
+                mon++;
+            }
+            if (ok && mon >= 1) { found = o; break; }
+        }
+        if (found < 0) return false;
+
+        for (int bx = 0; bx < 14; bx++)
+        {
+            var list = new System.Collections.Generic.List<Mon>();
+            for (int i = 0; i < 30; i++)
+            {
+                int so = found + (bx * 30 + i) * 80;
+                if (so + 80 > blob.Length) break;
+                Mon m;
+                if (ParseBoxMon(blob, so, out m)) { m.Slot = i; list.Add(m); }
+            }
+            BoxMons[bx] = list;
+        }
+        saveStamp = stamp;
+        BoxSource = "save";
+        return true;
+    }
+
+    static void EnsureSaveBoxes()
+    {
+        if (BoxMons[0] != null && BoxMons[0].Count > 0 && BoxSource == "save") return;
+        LoadBoxesFromSave();
+    }
+
     static long FindBoxBase()
     {
         long ewram = PartyBase - OffParty;
@@ -983,12 +1073,12 @@ static class Bridge
 
     public static void RefreshBoxes()
     {
-        if (PartyBase < 0) { BoxesFresh = false; return; }
+        if (PartyBase < 0) { BoxesFresh = false; EnsureSaveBoxes(); return; }
         if (BoxBase < 0) BoxBase = FindBoxBase();
-        if (BoxBase < 0) { BoxesFresh = false; return; }
+        if (BoxBase < 0) { BoxesFresh = false; EnsureSaveBoxes(); return; }
         long start = BoxBase;
         var buf = new byte[14 * 30 * 80];
-        if (!ReadBytes(start, buf, buf.Length)) { BoxBase = -1; BoxesFresh = false; return; }
+        if (!ReadBytes(start, buf, buf.Length)) { BoxBase = -1; BoxesFresh = false; EnsureSaveBoxes(); return; }
         for (int bx = 0; bx < 14; bx++)
         {
             var list = new System.Collections.Generic.List<Mon>();
@@ -1000,6 +1090,7 @@ static class Bridge
             BoxMons[bx] = list;
         }
         BoxesFresh = true;
+        BoxSource = "live";
     }
 
     public static bool ReadPos(out int x, out int y)
@@ -1802,7 +1893,7 @@ class BoxPanel : PageBase
             }
         }
 
-        int y = 70 + 2 * 32 + 8;
+        int y = 70 + 2 * 32 + 22;
         var list = Bridge.BoxMons[SelectedBox];
         using (var brText = new SolidBrush(Theme.Text))
         using (var brDim = new SolidBrush(Theme.Dim))
@@ -1816,10 +1907,10 @@ class BoxPanel : PageBase
                 if (AutoScrollMinSize.Height != y + 30) AutoScrollMinSize = new Size(0, y + 30);
                 return;
             }
-            if (!Bridge.BoxesFresh && list.Count > 0)
+            if ((!Bridge.BoxesFresh || Bridge.BoxSource == "save") && list.Count > 0)
             {
                 using (var bs = new SolidBrush(Color.FromArgb(176, 96, 20)))
-                    g.DrawString("（上次读取，当前不在盒子界面）", Theme.FSmall, bs, 18, y - 18);
+                    g.DrawString(Bridge.BoxSource == "save" ? "（来自存档，非实时）" : "（上次读取，当前不在盒子界面）", Theme.FSmall, bs, 18, y - 17);
             }
             foreach (var m in list)
             {
@@ -2387,6 +2478,7 @@ class Hud : Form
         bool itemOn = true;
         bool dblOn = false;
         string exe = "";
+        string sav = "";
         int cfgW = 0, cfgH = 0;
         var names = new List<string>();
         var raw = new Dictionary<string, int[]>();
@@ -2403,6 +2495,7 @@ class Hud : Form
                     if (k == "enemyItem") itemOn = v != "0";
                     if (k == "enemy2") dblOn = v == "1";
                     if (k == "emulator") exe = v;
+                    if (k == "sav") sav = v;
                     int iv;
                     if (k == "mainX" && int.TryParse(v, out iv)) mainX = iv;
                     if (k == "mainY" && int.TryParse(v, out iv)) mainY = iv;
@@ -2477,6 +2570,27 @@ class Hud : Form
         if (exe.Length > 0)
         {
             try { Bridge.ProcName = System.IO.Path.GetFileNameWithoutExtension(exe); } catch { }
+        }
+        if (sav.Length > 0 && System.IO.File.Exists(sav)) Bridge.SavPath = sav;
+        else
+        {
+            try
+            {
+                var cand = System.IO.Directory.GetFiles(Application.StartupPath, "*.sav");
+                var pref = new List<string>();
+                foreach (var c in cand)
+                    if (System.IO.Path.GetFileName(c).Contains("漆黑")) pref.Add(c);
+                if (pref.Count > 0) cand = pref.ToArray();
+                if (cand.Length == 1) Bridge.SavPath = cand[0];
+                else if (cand.Length > 1)
+                {
+                    string newest = cand[0];
+                    foreach (var c in cand)
+                        if (System.IO.File.GetLastWriteTime(c) > System.IO.File.GetLastWriteTime(newest)) newest = c;
+                    Bridge.SavPath = newest;
+                }
+            }
+            catch { }
         }
         ShowProfile(activeProfile);
 
@@ -2605,7 +2719,7 @@ class Hud : Form
             foreach (var ee in Bridge.EnemyParty)
                 sb.AppendLine(string.Format("  enemy Lv{0} HP {1}/{2}", ee.Level, ee.Hp, ee.MaxHp));
             Bridge.RefreshBoxes();
-            sb.AppendLine("boxBase delta=" + (Bridge.PartyBase - Bridge.OffParty + Bridge.BoxOffset).ToString("X"));
+            sb.AppendLine("boxBase=0x" + Bridge.BoxBase.ToString("X") + " fresh=" + Bridge.BoxesFresh + " src=" + Bridge.BoxSource + " sav=" + Bridge.SavPath);
             for (int bi = 0; bi < 14; bi++)
                 sb.AppendLine("box" + (bi + 1) + "=" + (Bridge.BoxMons[bi] == null ? -1 : Bridge.BoxMons[bi].Count));
             foreach (var m in Bridge.Party)
