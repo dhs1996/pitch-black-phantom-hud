@@ -1927,28 +1927,29 @@ class Hud : Form
         battleX = px; battleY = py;
         enemyForm.Visible = setPage.showEnemy.Checked;
 
-        // double battle: second opponent in its own window, kept just under the first
+        // double battle: second opponent in its own window, placed once per fight
         bool show2 = enemyForm.Visible && Data.ShowDouble && Bridge.Enemy2 != null;
-        enemyForm2.Visible = show2;
+        bool was2 = enemyForm2.Visible;
         if (show2)
         {
-            var screen = Screen.FromControl(enemyForm).WorkingArea;
-            int wantX = enemyForm.Left, wantY = enemyForm.Bottom + 8;
-            if (wantY + enemyForm2.Height > screen.Bottom)
+            if (!was2)
             {
-                wantX = enemyForm.Right + 8;
-                wantY = Math.Max(screen.Top, enemyForm.Top);
-                if (wantX + enemyForm2.Width > screen.Right)
+                var screen = Screen.FromControl(enemyForm).WorkingArea;
+                int wantX = enemyForm.Left, wantY = enemyForm.Bottom + 8;
+                if (wantY + enemyForm2.Height > screen.Bottom)
                 {
-                    wantX = Math.Max(screen.Left, enemyForm.Left - enemyForm2.Width - 8);
+                    wantX = enemyForm.Right + 8;
+                    wantY = Math.Max(screen.Top, enemyForm.Top);
+                    if (wantX + enemyForm2.Width > screen.Right)
+                    {
+                        wantX = Math.Max(screen.Left, enemyForm.Left - enemyForm2.Width - 8);
+                    }
                 }
-            }
-            if (wantX != enemy2AtX || wantY != enemy2AtY)
-            {
                 enemyForm2.Location = new Point(wantX, wantY);
-                enemy2AtX = wantX; enemy2AtY = wantY;
             }
+            enemyForm2.Visible = true;
         }
+        else enemyForm2.Visible = false;
         if (enemyForm.Visible && !enemyForm.IsDisposed && enemyX == int.MinValue)
         {
             enemyForm.Location = new Point(Location.X, Location.Y + Height + 8);
