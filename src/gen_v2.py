@@ -945,6 +945,55 @@ static class Bridge
         catch { }
     }
 
+    public const int BoxCacheBytes = 14 * 30 * 80;
+    static string CachePath
+    {
+        get { return System.IO.Path.Combine(Application.StartupPath, "hud_boxes.bin"); }
+    }
+
+    static void SaveBoxesToCache(byte[] raw, int total)
+    {
+        try
+        {
+            if (raw == null || raw.Length < BoxCacheBytes) return;
+            if (total <= 0) return;
+            var d = new byte[BoxCacheBytes + 8];
+            d[0] = 0x58; d[1] = 0x4F; d[2] = 0x42; d[3] = 0x50;   // "XOBP"
+            Array.Copy(raw, 0, d, 8, BoxCacheBytes);
+            System.IO.File.WriteAllBytes(CachePath, d);
+        }
+        catch { }
+    }
+
+    public static bool LoadCachedBoxes()
+    {
+        try
+        {
+            if (!System.IO.File.Exists(CachePath)) return false;
+            var d = System.IO.File.ReadAllBytes(CachePath);
+            if (d.Length != BoxCacheBytes + 8) return false;
+            if (d[0] != 0x58 || d[1] != 0x4F || d[2] != 0x42 || d[3] != 0x50) return false;
+            var raw = new byte[BoxCacheBytes];
+            Array.Copy(d, 8, raw, 0, BoxCacheBytes);
+            int total = 0;
+            for (int bx = 0; bx < 14; bx++)
+            {
+                var list = new System.Collections.Generic.List<Mon>();
+                for (int i = 0; i < 30; i++)
+                {
+                    Mon m;
+                    if (ParseBoxMon(raw, (bx * 30 + i) * 80, out m)) { m.Slot = i; list.Add(m); }
+                }
+                BoxMons[bx] = list;
+                total += list.Count;
+            }
+            if (total == 0) return false;
+            BoxSource = "cache";
+            return true;
+        }
+        catch { return false; }
+    }
+
     static bool LoadBoxesFromSave()
     {
         try { return LoadBoxesFromSaveInner(); }
@@ -1049,6 +1098,19 @@ static class Bridge
         }
         saveStamp = stamp;
         BoxSource = "save";
+        try
+        {
+            var rawc = new byte[BoxCacheBytes];
+            for (int bx = 0; bx < 14; bx++)
+                for (int i = 0; i < 30; i++)
+                {
+                    int dst = (bx * 30 + i) * 80;
+                    if (dst + 80 > rawc.Length) break;
+                    Array.Copy(blob, found + (bx * 30 + i) * 80, rawc, dst, 80);
+                }
+            SaveBoxesToCache(rawc, 1);
+        }
+        catch { }
         BoxLog("save fallback: loaded from " + SavPath + " base=0x" + found.ToString("X") + " first=" + (BoxMons[0] == null ? -1 : BoxMons[0].Count));
         return true;
     }
@@ -1110,6 +1172,10 @@ static class Bridge
 
     public static void RefreshBoxes()
     {
+        if (BoxMons[0] == null)
+        {
+            if (!LoadCachedBoxes()) LoadBoxesFromSave();
+        }
         if (PartyBase < 0) { BoxesFresh = false; EnsureSaveBoxes(); return; }
         if (BoxBase < 0) BoxBase = FindBoxBase();
         if (BoxBase < 0) { BoxesFresh = false; EnsureSaveBoxes(); return; }
@@ -1140,6 +1206,7 @@ static class Bridge
         for (int bx = 0; bx < 14; bx++) BoxMons[bx] = parsed[bx];
         BoxesFresh = true;
         BoxSource = "live";
+        SaveBoxesToCache(buf, total);
     }
 
     public static bool ReadPos(out int x, out int y)
@@ -1951,15 +2018,10 @@ class BoxPanel : PageBase
             {
                 int total = 0;
                 for (int bi = 0; bi < 14; bi++) if (Bridge.BoxMons[bi] != null) total += Bridge.BoxMons[bi].Count;
-                g.DrawString(total == 0 ? "请先在游戏里打开盒子界面" : "这个盒子还没有宝可梦", Theme.FSmall, brDim, 18, y);
+                g.DrawString(total == 0 ? "还没有盒子数据（进一次盒子界面即可）" : "这个盒子还没有宝可梦", Theme.FSmall, brDim, 18, y);
                 g.Restore(st);
                 if (AutoScrollMinSize.Height != y + 30) AutoScrollMinSize = new Size(0, y + 30);
                 return;
-            }
-            if ((!Bridge.BoxesFresh || Bridge.BoxSource == "save") && list.Count > 0)
-            {
-                using (var bs = new SolidBrush(Color.FromArgb(176, 96, 20)))
-                    g.DrawString(Bridge.BoxSource == "save" ? "（来自存档，非实时）" : "（上次读取，当前不在盒子界面）", Theme.FSmall, bs, 18, y - 17);
             }
             foreach (var m in list)
             {
@@ -2641,6 +2703,7 @@ class Hud : Form
             }
             catch { }
         }
+        Bridge.LoadCachedBoxes();
         ShowProfile(activeProfile);
 
         setPage.showEnemy.CheckedChanged += (s2, e2) => SaveSettings();
