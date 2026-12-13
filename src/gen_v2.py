@@ -172,7 +172,11 @@ static class Data
     {
         int ni = ((m.Nature % 25) + 25) % 25;
         string up = Natures[ni][1];
-        if (up == "物攻" || up == "特攻") return "进攻";
+        int[] f;
+        string main = "";
+        if (FinalStats.TryGetValue(m.Code, out f)) main = f[1] >= f[2] ? "物攻" : "特攻";
+        if (up == "物攻" || up == "特攻")
+            return up == main ? "进攻" : "";   // boosting the unused attack stat is wasted
         if (up == "物防" || up == "特防") return "防守";
         if (up == "速度") return "速度";
         return "";
@@ -349,13 +353,17 @@ static class Data
         int ni = ((m.Nature % 25) + 25) % 25;
         if (FinalStats.TryGetValue(m.Code, out f))
         {
-            bool phys = f[1] >= f[2];
-            string main = phys ? "物攻" : "特攻";
+            string main = f[1] >= f[2] ? "物攻" : "特攻";
+            string other = main == "物攻" ? "特攻" : "物攻";
             string up = Natures[ni][1], dn = Natures[ni][2];
-            if (up == main) sc += 5;
-            if (dn == main) sc -= 5;
-            if (up == "速度") sc += 3;
-            if (dn == "速度") sc -= 3;
+            if (up == main) sc += 6;
+            else if (up == "速度") sc += 3;
+            else if (up == "物防" || up == "特防") sc += 1;
+            else if (up == other) sc -= 4;          // wasted bonus
+            if (dn == main) sc -= 6;
+            else if (dn == "速度") sc -= 4;
+            else if (dn == "物防" || dn == "特防") sc -= 2;
+            else if (dn == other) sc += 1;          // harmless drop
         }
         return sc < 0 ? 0 : (sc > 100 ? 100 : sc);
     }
