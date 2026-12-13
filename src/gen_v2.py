@@ -464,6 +464,8 @@ static class Bridge
     public static Mon Enemy2;
     public static List<Mon> EnemyParty = new List<Mon>();
     public static int EnemySelect;
+    public static long BattleBase = -1;   // gBattleMons; battler records 0x100 apart
+    public static int EnemyActive;        // opponents actually on the field (1 or 2)
     public static string Status = "";
 
     // memory offsets, configurable per ROM version (see the settings page)
@@ -823,6 +825,48 @@ static class Bridge
             EnemyParty.Add(em);
         }
         if (EnemySelect >= EnemyParty.Count) EnemySelect = 0;
+    }
+
+    // gBattleMons: 4 records of 0x100 bytes. +0x00 species, +0x28 hp, +0x2A level, +0x2C maxhp.
+    static bool FindBattle()
+    {
+        if (Party.Count == 0) return false;
+        long alloc = AllocationBaseOf(PartyBase);
+        if (alloc < 0) return false;
+        var buf = new byte[0x40000];
+        if (!ReadBytes(alloc, buf, buf.Length)) return false;
+        int lead = Party[0].Code;
+        for (int o = 0; o + 0x400 < buf.Length; o += 4)
+        {
+            if ((buf[o] | (buf[o + 1] << 8)) != lead) continue;
+            if (buf[o + 0x2A] != Party[0].Level) continue;
+            int sp2 = buf[o + 0x200] | (buf[o + 0x201] << 8);
+            if (sp2 < 1 || sp2 > 0x19B) continue;
+            int lv2 = buf[o + 0x22A];
+            if (lv2 < 1 || lv2 > 100) continue;
+            int hp2 = buf[o + 0x228] | (buf[o + 0x229] << 8);
+            int mx2 = buf[o + 0x22C] | (buf[o + 0x22D] << 8);
+            if (mx2 < 1 || hp2 > mx2) continue;
+            BattleBase = alloc + o;
+            return true;
+        }
+        return false;
+    }
+
+    public static void RefreshBattle()
+    {
+        if (Party.Count == 0) { BattleBase = -1; EnemyActive = 0; return; }
+        if (BattleBase < 0 && !FindBattle()) { EnemyActive = 0; return; }
+        var b = new byte[0x400];
+        if (!ReadBytes(BattleBase, b, b.Length)) { BattleBase = -1; EnemyActive = 0; return; }
+        int n = 0;
+        for (int i = 2; i < 4; i++)
+        {
+            int sp = b[i * 0x100] | (b[i * 0x100 + 1] << 8);
+            int hp = b[i * 0x100 + 0x28] | (b[i * 0x100 + 0x29] << 8);
+            if (sp >= 1 && sp <= 0x19B && hp > 0) n++;
+        }
+        EnemyActive = n;
     }
 
     public static Mon ViewEnemy()
@@ -1952,6 +1996,7 @@ class Hud : Form
         if (Bridge.RefreshData())
         {
             Bridge.RefreshEnemy();
+            Bridge.RefreshBattle();
             UpdateEnemyVisibility();
         }
         else Bridge.Enemy = null;
@@ -2003,7 +2048,8 @@ class Hud : Form
         enemyForm.Visible = setPage.showEnemy.Checked;
 
         // double battle: second opponent in its own window, placed once per fight
-        bool show2 = enemyForm.Visible && Data.ShowDouble && Bridge.Enemy2 != null;
+        bool show2 = enemyForm.Visible && Data.ShowDouble && Bridge.Enemy2 != null
+                     && Bridge.EnemyActive >= 2;
         bool was2 = enemyForm2.Visible;
         if (show2)
         {
