@@ -1805,7 +1805,23 @@ class BoxPanel : PageBase
                 foreach (var tp in Data.TypeOf(m.Code).Split('/'))
                     tx += Theme.TypeChip(g, tp, tx, row.Y + 7) + 4;
                 g.DrawString("Lv" + m.Level, Theme.FSmall, brText, tx + 4, row.Y + 7);
-                tx += 40;
+                tx += 42;
+
+                var nat = Data.Natures[((m.Nature % 25) + 25) % 25];
+                string natTxt = (nat[1] == "" && nat[2] == "") ? nat[0] : nat[0] + "+" + nat[1] + "−" + nat[2];
+                g.DrawString(natTxt, Theme.FSmall, brDim, tx, row.Y + 7);
+                tx += g.MeasureString(natTxt, Theme.FSmall).Width + 10;
+
+                string abTxt = "特性 " + Data.AbilName(m.Code, m.AbilSlot);
+                g.DrawString(abTxt, Theme.FSmall, brDim, tx, row.Y + 7);
+                tx += g.MeasureString(abTxt, Theme.FSmall).Width;
+                if (Data.IsBestAbility(m))
+                {
+                    using (var bg = new SolidBrush(Theme.Good))
+                        g.DrawString("(最优)", Theme.FSmall, bg, tx - 1, row.Y + 7);
+                    tx += g.MeasureString("(最优)", Theme.FSmall).Width - 1;
+                }
+                tx += 10;
 
                 float iw = g.MeasureString("携带 ", Theme.FSmall).Width;
                 g.DrawString("携带 ", Theme.FSmall, brDim, tx, row.Y + 7);
