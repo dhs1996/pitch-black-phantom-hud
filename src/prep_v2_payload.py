@@ -2,7 +2,7 @@
 """Generate HUD v2: tabbed main window (队伍/速查/设置) + separate opponent window."""
 import io, json, difflib, csv, re
 
-D = r'D:\ai\fatFish\_evdata'
+D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 
 def load(name):
     return json.load(io.open(D + '\\' + name, encoding='utf-8'))

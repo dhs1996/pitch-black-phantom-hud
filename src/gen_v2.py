@@ -2,7 +2,7 @@
 """Emit HUD v2 C# source (tabbed UI + separate opponent window)."""
 import io, json, os
 
-D = r'D:\ai\fatFish\_evdata'
+D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 P = json.load(io.open(D + r'\payload_v2.json', encoding='utf-8'))
 
 CS = r'''using System;
