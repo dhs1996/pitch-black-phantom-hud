@@ -2,7 +2,7 @@
 """Emit HUD v2 C# source (tabbed UI + separate opponent window)."""
 import io, json, os
 
-D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
+D = r'D:\ai\fatFish\_evdata'
 P = json.load(io.open(D + r'\payload_v2.json', encoding='utf-8'))
 
 CS = r'''using System;
@@ -22,6 +22,139 @@ static class Data
     public static readonly Dictionary<int, int> Growth = new Dictionary<int, int> __GROWTH__;
     public static readonly Dictionary<int, int> DexIdx = ParseIntPairs("__DEXIDX__");
     public static byte[] CatchBits;
+    public static readonly Dictionary<int, int> FinalC = ParseIntPairs("__FINALC__");
+    public static readonly Dictionary<int, int[]> Learn = ParseLearn("__LEARN__");
+
+    public class BuildInfo
+    {
+        public string Ability = "", Nature = "", Ev = "";
+        public int[] Moves = new int[0];
+    }
+    public static readonly Dictionary<int, System.Collections.Generic.List<BuildInfo>> Builds =
+        ParseBuilds("__BUILDS__");
+    static Dictionary<int, System.Collections.Generic.List<BuildInfo>> ParseBuilds(string raw)
+    {
+        var d = new Dictionary<int, System.Collections.Generic.List<BuildInfo>>();
+        if (raw == null) return d;
+        foreach (var row in raw.Split(';'))
+        {
+            var f = row.Split('|');
+            if (f.Length < 5) continue;
+            int code;
+            if (!int.TryParse(f[0], out code)) continue;
+            var b = new BuildInfo();
+            b.Ability = f[1]; b.Nature = f[2]; b.Ev = f[3];
+            var ms = new List<int>();
+            foreach (var t in f[4].Split(','))
+            {
+                int m;
+                if (int.TryParse(t, out m)) ms.Add(m);
+            }
+            b.Moves = ms.ToArray();
+            if (!d.ContainsKey(code)) d[code] = new System.Collections.Generic.List<BuildInfo>();
+            d[code].Add(b);
+        }
+        return d;
+    }
+    public static readonly Dictionary<int, int[]> Tmm = ParseLearn("__TMM__");
+    public static readonly Dictionary<int, int[]> LearnPairs = ParseLearnPairs("__LEARN__");
+    public static readonly Dictionary<string, string> AbilDesc = ParseStrMap("__ABILDESC__");
+    static Dictionary<string, string> ParseStrMap(string raw)
+    {
+        var d = new Dictionary<string, string>();
+        if (raw == null) return d;
+        foreach (var part in raw.Split(';'))
+        {
+            int c = part.IndexOf('|');
+            if (c <= 0) continue;
+            d[part.Substring(0, c)] = part.Substring(c + 1);
+        }
+        return d;
+    }
+
+    public static readonly Dictionary<int, List<int[]>> Evo = ParseEvo("__EVO__");
+    static Dictionary<int, List<int[]>> ParseEvo(string raw)
+    {
+        var d = new Dictionary<int, List<int[]>>();
+        if (raw == null) return d;
+        foreach (var part in raw.Split(';'))
+        {
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            int code;
+            if (!int.TryParse(part.Substring(0, c), out code)) continue;
+            var list = new List<int[]>();
+            foreach (var e in part.Substring(c + 1).Split(','))
+            {
+                var f = e.Split('/');
+                if (f.Length < 3) continue;
+                int m, prm, tgt;
+                if (int.TryParse(f[0], out m) && int.TryParse(f[1], out prm) && int.TryParse(f[2], out tgt))
+                    list.Add(new[] { m, prm, tgt });
+            }
+            d[code] = list;
+        }
+        return d;
+    }
+
+    public static string EvoLabel(int method, int param)
+    {
+        if (method == 4) return "Lv" + param;
+        if (method == 5) return "通信交换";
+        if (method == 6) return "交换+道具";
+        if (method == 7)
+        {
+            string it = ItemLabel(param);
+            return it.StartsWith("#") ? "使用道具" : "使用" + it;
+        }
+        return "特殊条件";
+    }
+    static Dictionary<int, int[]> ParseLearnPairs(string raw)
+    {
+        var d = new Dictionary<int, int[]>();
+        if (raw == null) return d;
+        foreach (var part in raw.Split(';'))
+        {
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            int code;
+            if (!int.TryParse(part.Substring(0, c), out code)) continue;
+            var list = new List<int>();
+            foreach (var e in part.Substring(c + 1).Split(','))
+            {
+                int dash = e.IndexOf('-');
+                if (dash <= 0) continue;
+                int lv, mv;
+                if (int.TryParse(e.Substring(0, dash), out lv) && int.TryParse(e.Substring(dash + 1), out mv))
+                    list.Add((lv << 16) | (mv & 0xFFFF));
+            }
+            d[code] = list.ToArray();
+        }
+        return d;
+    }
+
+    static Dictionary<int, int[]> ParseLearn(string raw)
+    {
+        var d = new Dictionary<int, int[]>();
+        if (raw == null) return d;
+        foreach (var part in raw.Split(';'))
+        {
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            int code;
+            if (!int.TryParse(part.Substring(0, c), out code)) continue;
+            var list = new List<int>();
+            foreach (var e in part.Substring(c + 1).Split(','))
+            {
+                int dash = e.IndexOf('-');
+                if (dash <= 0) continue;
+                int lv, mv;
+                if (int.TryParse(e.Substring(0, dash), out lv) && int.TryParse(e.Substring(dash + 1), out mv)) list.Add(mv);
+            }
+            d[code] = list.ToArray();
+        }
+        return d;
+    }
     static Dictionary<int, int> ParseIntPairs(string s)
     {
         var d = new Dictionary<int, int>();
@@ -310,13 +443,101 @@ static class Data
         return codeByName.TryGetValue(name, out c) ? c : -1;
     }
 
+    static readonly HashSet<string> SetupMoves = new HashSet<string> { "剑舞", "龙之舞", "冥想", "蝶舞", "生长", "巨大化", "岩石打磨", "破壳", "鼓腹", "磨爪" };
+    static readonly HashSet<string> PrioMoves = new HashSet<string> { "电光石火", "子弹拳", "音速拳", "影子偷袭", "水手里剑", "冰砾", "突袭", "神速", "下马威" };
+    static readonly HashSet<string> RecMoves = new HashSet<string> { "自我再生", "寄生种子", "月光", "晨光", "光合作用", "睡觉", "羽栖" };
+
+    // recommended training direction, derived from the final form's stats and movepool
+    public static string RecommendDir(int code)
+    {
+        int fc;
+        if (!FinalC.TryGetValue(code, out fc) || fc <= 0) fc = code;
+        int[] fin;
+        if (!FinalStats.TryGetValue(fc, out fin) || fin.Length < 7) return "";
+        // FINAL layout: BST, spa, atk, spe, def, spd, hp
+        int hp = fin[6], atk = fin[1], def = fin[4], spe = fin[3], spa = fin[2];
+        var all = new List<int>();
+        int[] ls;
+        if (Learn.TryGetValue(fc, out ls)) all.AddRange(ls);
+        int[] tmv;
+        if (Tmm.TryGetValue(fc, out tmv)) all.AddRange(tmv);
+        string mine = TypeOf(fc);
+        var mineSet = new HashSet<string>(mine.Split('/'));
+        int phys = 0, spec = 0;
+        var seen = new HashSet<int>();
+        foreach (var mid in all)
+        {
+            if (!seen.Add(mid)) continue;
+            string[] mv;
+            if (!Moves.TryGetValue(mid, out mv)) continue;
+            int pw;
+            if (!int.TryParse(mv[1], out pw) || pw < 60) continue;
+            if (!mineSet.Contains(mv[2])) continue;
+            if (mv[3] == "物") phys++;
+            else if (mv[3] == "特") spec++;
+        }
+        string main;
+        if (phys == 0 && spec == 0) main = atk >= spa ? "物攻" : "特攻";
+        else if (phys >= spec * 1.6) main = "物攻";
+        else if (spec >= phys * 1.6) main = "特攻";
+        else main = "双刀";
+        if (spe >= 85) return "速度+" + main;
+        return main + "+HP";
+    }
+
+    // how much the final form's movepool adds on top of the stat-based score
+    public static double BuildBonus(int code)
+    {
+        int fc;
+        if (!FinalC.TryGetValue(code, out fc) || fc <= 0) fc = code;
+        var all = new List<int>();
+        int[] ls;
+        if (Learn.TryGetValue(fc, out ls)) all.AddRange(ls);
+        else if (Learn.TryGetValue(code, out ls)) all.AddRange(ls);
+        int[] tmv;
+        if (Tmm.TryGetValue(fc, out tmv)) all.AddRange(tmv);
+        else if (Tmm.TryGetValue(code, out tmv)) all.AddRange(tmv);
+        if (all.Count == 0) return 0;
+        string mine = TypeOf(fc);
+        if (mine == "?") mine = TypeOf(code);
+        var mineSet = new HashSet<string>(mine.Split('/'));
+        int best = 0;
+        var cover = new HashSet<string>();
+        bool setup = false, prio = false, rec = false;
+        foreach (var mid in all)
+        {
+            string[] mv;
+            if (!Moves.TryGetValue(mid, out mv)) continue;
+            string nm = mv[0];
+            if (SetupMoves.Contains(nm)) setup = true;
+            if (PrioMoves.Contains(nm)) prio = true;
+            if (RecMoves.Contains(nm)) rec = true;
+            int pw;
+            if (!int.TryParse(mv[1], out pw) || pw < 60) continue;
+            if (mv[3] != "物" && mv[3] != "特") continue;
+            if (mineSet.Contains(mv[2])) { if (pw > best) best = pw; }
+            else cover.Add(mv[2]);
+        }
+        double b = 0;
+        if (best >= 110) b += 0.4;
+        else if (best >= 80) b += 0.25;
+        else if (best >= 60) b += 0.1;
+        else b -= 0.5;
+        if (cover.Count >= 3) b += 0.2;
+        else if (cover.Count >= 2) b += 0.1;
+        if (setup) b += 0.15;
+        if (prio) b += 0.1;
+        if (rec) b += 0.05;
+        return b;
+    }
+
     // same formula the party/enemy panels use (slot-0 ability)
     public static double DexStarValue(int code, string fallback)
     {
         if (code >= 0)
         {
             int sc = Score(code, AbilName(code, 0));
-            if (sc > 0) return Math.Max(0.5, Math.Min(5.0, sc / 20.0));
+            if (sc > 0) return Math.Max(0.5, Math.Min(5.0, sc / 20.0 + BuildBonus(code)));
         }
         double fb;
         if (double.TryParse(fallback, System.Globalization.NumberStyles.Float,
@@ -1594,9 +1815,117 @@ class PageBase : Panel
     }
 }
 
+class MovePopupForm : Form
+{
+    public static MovePopupForm Current;
+
+    public MovePopupForm(int code, int[] moves)
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        BackColor = Theme.Card;
+        Width = 286; Height = 26 + 4 * 26 + 10;
+        DoubleBuffered = true;
+        Paint += (s2, e2) =>
+        {
+            var g = e2.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Theme.Card);
+            using (var pen = new Pen(Theme.Line, 1.2f)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            using (var text = new SolidBrush(Theme.Text))
+            using (var dim = new SolidBrush(Theme.Dim))
+            {
+                g.DrawString(Data.MonName(code) + " 的招式", Theme.FSmall, dim, 10, 6);
+                int y = 28;
+                foreach (var mid in moves)
+                {
+                    if (mid == 0) continue;
+                    string[] mv;
+                    string nm = "#" + mid, tp = "?", pw = "-", cl = "-";
+                    if (Data.Moves.TryGetValue(mid, out mv))
+                    {
+                        nm = mv[0]; tp = mv[2]; pw = mv[1]; cl = mv[3];
+                        if (cl == "变") pw = "-";
+                    }
+                    g.DrawString(nm, Theme.FSmall, text, 10, y - 1);
+                    float chipW = Theme.TypeChip(g, tp, 116, y - 2);
+                    g.DrawString(pw, Theme.FSmall, dim, 116 + chipW + 8, y);
+                    g.DrawString(cl, Theme.FSmall, dim, 236, y);
+                    y += 26;
+                }
+            }
+        };
+        Deactivate += (s2, e2) => Close();
+        FormClosed += (s2, e2) => { if (Current == this) Current = null; };
+    }
+
+    public static void ShowFor(int code, int[] moves, Point screenRight)
+    {
+        if (Current != null && !Current.IsDisposed) Current.Close();
+        var f = new MovePopupForm(code, moves);
+        f.StartPosition = FormStartPosition.Manual;
+        f.Location = new Point(screenRight.X - f.Width - 8, screenRight.Y);
+        Current = f;
+        f.Show();
+        f.Activate();
+    }
+}
+
 class PartyPanel : PageBase
 {
+    readonly List<Rectangle> cardRects = new List<Rectangle>();
+    readonly List<int> cardMon = new List<int>();
+
     public PartyPanel() { AutoScroll = true; }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        // card buttons: 详细 / 招式 (rects are in scrolled content coordinates)
+        var hit = new Point(e.X, e.Y - AutoScrollPosition.Y);
+        for (int i = 0; i + 2 < cardRects.Count; i += 3)
+        {
+            var bDetail = cardRects[i + 1];
+            var bMoves = cardRects[i + 2];
+            if (bDetail.Contains(hit))
+            {
+                int idx = cardMon[i];
+                if (idx >= 0 && idx < Bridge.Party.Count)
+                {
+                    int code = Bridge.Party[idx].Code;
+                    if (DexDetailForm.Current != null && !DexDetailForm.Current.IsDisposed)
+                    {
+                        DexDetailForm.Current.SetCode(code);
+                        DexDetailForm.Current.Activate();
+                    }
+                    else
+                    {
+                        var f = new DexDetailForm(code);
+                        DexDetailForm.Current = f;
+                        f.StartPosition = FormStartPosition.Manual;
+                        var cp = Cursor.Position;
+                        f.Location = new Point(cp.X - f.Width - 12, cp.Y - 24);
+                        f.Show(this);
+                    }
+                }
+                return;
+            }
+            if (bMoves.Contains(hit))
+            {
+                int idx = cardMon[i];
+                if (idx >= 0 && idx < Bridge.Party.Count)
+                {
+                    var mon = Bridge.Party[idx];
+                    var scr = PointToScreen(new Point(bMoves.X, bMoves.Y));
+                    MovePopupForm.ShowFor(mon.Code, mon.Moves4, scr);
+                }
+                return;
+            }
+        }
+
+        base.OnMouseDown(e);
+    }
+
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -1614,6 +1943,7 @@ class PartyPanel : PageBase
                 g.DrawString(Bridge.Status == "" ? "读取中…" : Bridge.Status, Theme.FSmall, br, 14, y);
             return;
         }
+        cardRects.Clear(); cardMon.Clear();
         using (var brText = new SolidBrush(Theme.Text))
         using (var brDim = new SolidBrush(Theme.Dim))
         {
@@ -1639,6 +1969,23 @@ class PartyPanel : PageBase
                 var card = new Rectangle(8, y, Width - 24, cardH);
                 Theme.FillRound(g, Theme.Card, card, 10);
                 Theme.StrokeRound(g, Theme.Line, card, 10, 1.4f);
+                cardRects.Add(card);
+                cardMon.Add(slotNo - 1);
+                var bDetail = new Rectangle(card.Right - 56, card.Y + 48, 46, 22);
+                var bMoves = new Rectangle(card.Right - 56, card.Y + 72, 46, 22);
+                foreach (var bb in new[] { bDetail, bMoves })
+                {
+                    Theme.FillRound(g, Theme.Panel, bb, 6);
+                    using (var sf = new StringFormat())
+                    using (var bw = new SolidBrush(Color.White))
+                    {
+                        sf.Alignment = StringAlignment.Center;
+                        sf.LineAlignment = StringAlignment.Center;
+                        g.DrawString(bb == bDetail ? "详细" : "招式", Theme.FSmall, bw, bb, sf);
+                    }
+                }
+                cardRects.Add(bDetail); cardMon.Add(slotNo - 1);
+                cardRects.Add(bMoves); cardMon.Add(slotNo - 1);
 
 
                 int cy = y + 6;
@@ -1731,14 +2078,14 @@ class PartyPanel : PageBase
                 var nat = Data.Natures[m.Nature];
                 string natTxt = (nat[1] == "" && nat[2] == "") ? nat[0] : nat[0] + "+" + nat[1] + "−" + nat[2];
                 int score = Data.ScoreMon(m);
-                double st = Math.Max(0.5, Math.Min(5.0, score / 20.0));
+                double st = Math.Max(0.5, Math.Min(5.0, score / 20.0 + Data.BuildBonus(m.Code)));
                 string stTxt = "(" + st.ToString("0.0") + ")";
                 float starCell = g.MeasureString("★", Theme.FStar).Width * 0.82f;
                 float stLabelW = g.MeasureString(stTxt, Theme.FSmall).Width;
 
                 string itemTxt = "携带 " + Data.ItemLabel(m.Item);
                 float itemW = g.MeasureString(itemTxt, Theme.FSmall).Width;
-                float starX = hpLabelX;                                          // left edge matches the HP label
+                float starX = card.Right - 64 - (starCell * 5f + 3 + stLabelW);   // keep clear of the buttons
                 float itemX = card.Right - 420;                                  // moved left, fixed column
                 {
                     string lbl = "携带 ";
@@ -1834,6 +2181,7 @@ class EnemyForm : Form
     }
     public int Slot;
     public Action Moved;
+    Rectangle btnDetail = Rectangle.Empty;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool ReleaseCapture();
@@ -1843,6 +2191,28 @@ class EnemyForm : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        if (btnDetail.Contains(e.Location))
+        {
+            var en = Slot == 0 ? Bridge.ViewEnemy() : Bridge.Enemy2;
+            if (en != null)
+            {
+                if (DexDetailForm.Current != null && !DexDetailForm.Current.IsDisposed)
+                {
+                    DexDetailForm.Current.SetCode(en.Code);
+                    DexDetailForm.Current.Activate();
+                }
+                else
+                {
+                    var f = new DexDetailForm(en.Code);
+                    DexDetailForm.Current = f;
+                    f.StartPosition = FormStartPosition.Manual;
+                    var cp = Cursor.Position;
+                    f.Location = new Point(cp.X - f.Width - 12, cp.Y - 24);
+                    f.Show();
+                }
+            }
+            return;
+        }
         // clicking the opposing team list selects a Pokémon instead of dragging the window
         if (Slot == 0 && Bridge.EnemyParty.Count > 1)
         {
@@ -1864,6 +2234,19 @@ class EnemyForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x84)   // WM_NCHITTEST: normal client handling over the buttons
+        {
+            long lp = m.LParam.ToInt64();
+            int sx = (short)(lp & 0xFFFF), sy = (short)((lp >> 16) & 0xFFFF);
+            var cp = PointToClient(new Point(sx, sy));
+            bool client = btnDetail.Contains(cp);
+            if (!client && Slot == 0 && Bridge.EnemyParty.Count > 1)
+            {
+                int listW = 172, cardH = Height - 44, lx = Width - 8 - listW;
+                if (cp.X >= lx && cp.X <= lx + listW - 6 && cp.Y >= 36 && cp.Y < 36 + cardH) client = true;
+            }
+            if (client) { m.Result = (IntPtr)1; return; }
+        }
         base.WndProc(ref m);
         if (m.Msg == 0x84 && (int)m.Result == 1) m.Result = (IntPtr)2;
         if (m.Msg == 0x232 && Moved != null) Moved();
@@ -1909,6 +2292,17 @@ class EnemyForm : Form
                 g.DrawString(en.Hp + "/" + en.MaxHp, Theme.FSmall, b, Width - 36, 7);
             using (var b = new SolidBrush(Color.FromArgb(255, 235, 222)))
                 g.DrawString("HP", Theme.FSmall, b, Width - 156, 7);
+        }
+        {
+            btnDetail = new Rectangle(Width - 236, 6, 60, 20);
+            Theme.FillRound(g, Theme.Panel, btnDetail, 6);
+            using (var sf2 = new StringFormat())
+            using (var bw = new SolidBrush(Color.White))
+            {
+                sf2.Alignment = StringAlignment.Center;
+                sf2.LineAlignment = StringAlignment.Center;
+                g.DrawString("详细", Theme.FSmall, bw, btnDetail, sf2);
+            }
         }
 
         var actives = new List<Mon>();
@@ -2101,6 +2495,374 @@ class EnemyForm : Form
     }
 }
 
+
+class DexDetailForm : Form
+{
+    public static DexDetailForm Current;
+
+    int code;
+    readonly Panel page1 = new Panel(), page2 = new Panel(), page3 = new Panel();
+    readonly Panel head = new Panel();
+    readonly ListView moves = new ListView();
+    int tab;
+    readonly List<Rectangle> linkRects = new List<Rectangle>();
+    readonly List<int> linkCodes = new List<int>();
+
+    static readonly string[] TabTitles = { "基础信息", "升级技能", "招式推荐" };
+    int TabCount
+    {
+        get
+        {
+            System.Collections.Generic.List<Data.BuildInfo> bl;
+            return Data.Builds.TryGetValue(code, out bl) && bl.Count > 0 ? 3 : 2;
+        }
+    }
+
+    Rectangle TabRect(int i) { return new Rectangle(12 + i * 96, 6, 88, 30); }
+
+    public DexDetailForm(int c)
+    {
+        code = c;
+        Width = 560; Height = 540;
+        StartPosition = FormStartPosition.CenterParent;
+        BackColor = Theme.Bg;
+        FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        MaximizeBox = false; MinimizeBox = false;
+        TopMost = true;
+        DoubleBuffered = true; KeyPreview = true;
+        KeyDown += (s2, e2) => { if (e2.KeyCode == Keys.Escape) Close(); };
+        FormClosed += (s2, e2) => { if (Current == this) Current = null; };
+
+        head.Dock = DockStyle.Top; head.Height = 42; head.BackColor = Theme.Panel;
+        head.Paint += (s2, e2) => PaintTabs(e2.Graphics);
+        head.MouseDown += (s2, e2) =>
+        {
+            for (int i = 0; i < TabCount; i++)
+                if (TabRect(i).Contains(e2.Location)) { tab = i; Switch(); return; }
+        };
+
+        foreach (var pg in new[] { page1, page2, page3 })
+        {
+            pg.Dock = DockStyle.Fill;
+            pg.BackColor = Theme.Bg;
+            pg.Visible = false;
+        }
+
+        page1.Paint += (s2, e2) => PaintInfo(e2.Graphics);
+        page1.MouseMove += (s2, e2) =>
+        {
+            bool on = false;
+            foreach (var r in linkRects) if (r.Contains(e2.Location)) { on = true; break; }
+            page1.Cursor = on ? Cursors.Hand : Cursors.Default;
+        };
+        page1.MouseDown += (s2, e2) =>
+        {
+            for (int i = 0; i < linkRects.Count; i++)
+                if (linkRects[i].Contains(e2.Location) && i < linkCodes.Count && linkCodes[i] != code)
+                {
+                    SetCode(linkCodes[i]);
+                    return;
+                }
+        };
+
+        moves.Dock = DockStyle.Fill;
+        moves.View = View.Details; moves.FullRowSelect = true;
+        moves.BackColor = Theme.Card; moves.ForeColor = Theme.Text;
+        moves.BorderStyle = BorderStyle.None; moves.Font = Theme.FSmall;
+        moves.Columns.Add("等级", 60); moves.Columns.Add("招式", 170);
+        moves.Columns.Add("属性", 70); moves.Columns.Add("威力", 60); moves.Columns.Add("分类", 60);
+        page2.Controls.Add(moves);
+
+        page3.Paint += (s2, e2) => PaintBuilds(e2.Graphics);
+
+        Controls.Add(page1); Controls.Add(page2); Controls.Add(page3); Controls.Add(head);
+        page1.Visible = true;
+        Switch();
+        SetCode(c);
+    }
+
+    public void SetCode(int c)
+    {
+        code = c;
+        Text = Data.MonName(c);
+        int tc = TabCount;
+        if (tab >= tc) tab = tc - 1;
+        FillMoves();
+        Switch();
+        page1.Invalidate();
+        page3.Invalidate();
+    }
+
+    void FillMoves()
+    {
+        moves.BeginUpdate();
+        moves.Items.Clear();
+        int[] pairs;
+        if (Data.LearnPairs.TryGetValue(code, out pairs))
+        {
+            var ordered = new List<int[]>();
+            foreach (var v in pairs) ordered.Add(new[] { v >> 16, v & 0xFFFF });
+            ordered.Sort((a, b) => a[0].CompareTo(b[0]));
+            foreach (var e in ordered)
+            {
+                string[] mv;
+                string nm = "#" + e[1], tp = "?", pw = "-", cl = "-";
+                if (Data.Moves.TryGetValue(e[1], out mv))
+                {
+                    nm = mv[0]; tp = mv[2]; pw = mv[1]; cl = mv[3];
+                    if (cl == "变") pw = "-";
+                }
+                moves.Items.Add(new ListViewItem(new[] { "Lv" + e[0], nm, tp, pw, cl }));
+            }
+        }
+        moves.EndUpdate();
+    }
+
+    void PaintTabs(Graphics g)
+    {
+        for (int i = 0; i < TabCount; i++)
+        {
+            var r = TabRect(i);
+            bool on = i == tab;
+            using (var sf = new StringFormat())
+            using (var b = new SolidBrush(on ? Color.FromArgb(255, 246, 234) : Color.FromArgb(255, 214, 200)))
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(TabTitles[i], Theme.FTitle, b, r, sf);
+            }
+            if (on)
+                using (var b = new SolidBrush(Color.FromArgb(255, 246, 234)))
+                    g.FillRectangle(b, r.X + 14, 36, r.Width - 28, 3);
+        }
+        using (var b = new SolidBrush(Color.FromArgb(146, 46, 28))) g.FillRectangle(b, 0, 41, head.Width, 1);
+    }
+
+    void PaintInfo(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Theme.Bg);
+        linkRects.Clear(); linkCodes.Clear();
+        using (var text = new SolidBrush(Theme.Text))
+        using (var dim = new SolidBrush(Theme.Dim))
+        using (var link = new SolidBrush(Theme.ItemName))
+        {
+            int y = 12, lx = 18, vx = 92;
+            g.DrawString("名称", Theme.FSmall, dim, lx, y);
+            g.DrawString(Data.MonName(code), Theme.FName, text, vx, y - 2);
+            y += 26;
+            g.DrawString("属性", Theme.FSmall, dim, lx, y);
+            g.DrawString(Data.TypeOf(code), Theme.FSmall, text, vx, y);
+            y += 24;
+            string a0 = Data.AbilName(code, 0), a1 = Data.AbilName(code, 1);
+            g.DrawString("特性", Theme.FSmall, dim, lx, y);
+            string ab = a0 + (a1.Length > 0 && a1 != a0 ? " / " + a1 : "");
+            g.DrawString(ab, Theme.FSmall, text, vx, y);
+            y += 20;
+            for (int ai = 0; ai < 2; ai++)
+            {
+                if (ai == 1 && a1 == a0) break;          // same ability twice
+                string an = ai == 0 ? a0 : a1;
+                if (an.Length == 0) continue;
+                string desc;
+                string line = (a1.Length > 0 && a1 != a0 ? an + "：" : "") + (Data.AbilDesc.TryGetValue(an, out desc) ? desc : "");
+                float limit2 = page1.Width - vx - 12;
+                string rest2 = line;
+                int line2 = 0;
+                while (rest2.Length > 0 && line2 < 3)
+                {
+                    int take2 = rest2.Length;
+                    while (take2 > 1 && g.MeasureString(rest2.Substring(0, take2), Theme.FSmall).Width > limit2) take2--;
+                    g.DrawString(rest2.Substring(0, take2), Theme.FSmall, dim, vx, y + line2 * 17);
+                    rest2 = rest2.Substring(take2);
+                    line2++;
+                }
+                y += 17 * line2 + 2;
+            }
+            y += 8;
+
+            // evolution chain as boxes: walk to the base form, then forward
+            g.DrawString("进化", Theme.FSmall, dim, lx, y);
+            int root = code;
+            for (int guard = 0; guard < 6; guard++)
+            {
+                int pv = -1;
+                foreach (var kv in Data.Evo)
+                    foreach (var e in kv.Value)
+                        if (e[2] == root) pv = kv.Key;
+                if (pv < 0) break;
+                root = pv;
+            }
+            // ancestors of the current species: the chain must follow this branch
+            var anc = new HashSet<int>();
+            int walk = code;
+            for (int guard2 = 0; guard2 < 6; guard2++)
+            {
+                anc.Add(walk);
+                int pv2 = -1;
+                foreach (var kv in Data.Evo)
+                    foreach (var e in kv.Value)
+                        if (e[2] == walk) pv2 = kv.Key;
+                if (pv2 < 0) break;
+                walk = pv2;
+            }
+            var chain = new List<int>();
+            var chainLv = new List<string>();
+            chain.Add(root);
+            chainLv.Add("");
+            int cur2 = root;
+            for (int st = 0; st < 3; st++)
+            {
+                List<int[]> nx2;
+                if (!Data.Evo.TryGetValue(cur2, out nx2) || nx2.Count == 0) break;
+                int[] pick = nx2[0];
+                foreach (var e in nx2) if (anc.Contains(e[2])) { pick = e; break; }
+                chain.Add(pick[2]);
+                chainLv.Add(Data.EvoLabel(pick[0], pick[1]));
+                cur2 = pick[2];
+            }
+            float bx = vx, by = y - 4;
+            const int bw = 96, bh = 52;
+            for (int st = 0; st < chain.Count; st++)
+            {
+                if (st > 0)
+                {
+                    g.DrawString(chainLv[st], Theme.FSmall, dim, bx, by + 2);
+                    bx += 32;
+                    g.DrawString("→", Theme.FName, dim, bx - 6, by + 14);
+                    bx += 20;
+                }
+                DrawEvoBox(g, bx, by, bw, bh, chain[st], text, dim);
+                if (chain[st] != code)
+                {
+                    linkRects.Add(new Rectangle((int)bx, (int)by, bw, bh));
+                    linkCodes.Add(chain[st]);
+                }
+                bx += bw + 4;
+            }
+            y += bh + 16;
+
+            int[] bsNow;
+            Data.BaseStats.TryGetValue(code, out bsNow);
+            g.DrawString("种族值", Theme.FSmall, dim, lx, y);
+            var names = new[] { "HP", "物攻", "物防", "速度", "特攻", "特防" };
+            if (bsNow != null && bsNow.Length >= 6)
+            {
+                int tot2 = 0;
+                for (int i = 0; i < names.Length; i++)
+                {
+                    int col = i % 3, row = i / 3;
+                    float sx = vx + col * 130, sy = y + row * 22;
+                    g.DrawString(names[i], Theme.FSmall, dim, sx, sy);
+                    g.DrawString(bsNow[i].ToString(), Theme.FSmall, text, sx + 40, sy);
+                    tot2 += bsNow[i];
+                }
+                g.DrawString("总和", Theme.FSmall, dim, vx, y + 44);
+                g.DrawString(tot2.ToString(), Theme.FSmall, text, vx + 40, y + 44);
+            }
+            y += 76;
+
+            string locs = "";
+            foreach (var row in Data.Dex)
+            {
+                int rc = -1;
+                if (row.Length >= 9) int.TryParse(row[8], out rc);
+                if (rc == code && row.Length > 4) { locs = row[4]; break; }
+            }
+            g.DrawString("出现地点", Theme.FSmall, dim, lx, y);
+            if (locs.Length == 0) g.DrawString("暂无", Theme.FSmall, dim, vx, y);
+            else
+            {
+                float limit = page1.Width - vx - 16;
+                string rest = locs;
+                int line = 0;
+                while (rest.Length > 0 && line < 4)
+                {
+                    int take = rest.Length;
+                    while (take > 1 && g.MeasureString(rest.Substring(0, take), Theme.FSmall).Width > limit) take--;
+                    g.DrawString(rest.Substring(0, take), Theme.FSmall, text, vx, y + line * 18);
+                    rest = rest.Substring(take);
+                    line++;
+                }
+            }
+        }
+    }
+
+    void DrawEvoBox(Graphics g, float x, float y, int w, int h, int c, Brush text, Brush dim)
+    {
+        var r = new Rectangle((int)x, (int)y, w, h);
+        bool self = c == code;
+        Theme.FillRound(g, self ? Color.FromArgb(238, 226, 200) : Theme.Card, r, 8);
+        Theme.StrokeRound(g, self ? Color.FromArgb(200, 150, 60) : Theme.Line, r, 8, self ? 1.8f : 1.2f);
+        string nm = Data.MonName(c);
+        using (var sf = new StringFormat())
+        {
+            sf.Alignment = StringAlignment.Center;
+            sf.LineAlignment = StringAlignment.Center;
+            g.DrawString(nm, Theme.FSmall, self ? text : dim, r, sf);
+        }
+    }
+
+    void PaintBuilds(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Theme.Bg);
+        using (var text = new SolidBrush(Theme.Text))
+        using (var dim = new SolidBrush(Theme.Dim))
+        {
+            System.Collections.Generic.List<Data.BuildInfo> bl;
+            int y = 12;
+            if (!Data.Builds.TryGetValue(code, out bl) || bl.Count == 0)
+            {
+                g.DrawString("暂无推荐配置", Theme.FSmall, dim, 18, y);
+                return;
+            }
+            int idx = 1;
+            foreach (var bi in bl)
+            {
+                int h = 122;
+                var card = new Rectangle(12, y, page3.Width - 24, h);
+                Theme.FillRound(g, Theme.Card, card, 10);
+                Theme.StrokeRound(g, Theme.Line, card, 10, 1.2f);
+                g.DrawString("配置 " + idx++, Theme.FName, text, card.X + 14, card.Y + 8);
+                int cy = card.Y + 36;
+                g.DrawString("特性", Theme.FSmall, dim, card.X + 18, cy);
+                g.DrawString(bi.Ability.Length > 0 ? bi.Ability : "-", Theme.FSmall, text, card.X + 66, cy);
+                cy += 20;
+                g.DrawString("性格", Theme.FSmall, dim, card.X + 18, cy);
+                g.DrawString(bi.Nature.Length > 0 ? bi.Nature : "-", Theme.FSmall, text, card.X + 66, cy);
+                cy += 20;
+                g.DrawString("努力", Theme.FSmall, dim, card.X + 18, cy);
+                g.DrawString(bi.Ev.Length > 0 ? bi.Ev : "-", Theme.FSmall, text, card.X + 66, cy);
+                cy += 20;
+                g.DrawString("招式", Theme.FSmall, dim, card.X + 18, cy);
+                float mx = card.X + 66;
+                foreach (var mid in bi.Moves)
+                {
+                    string[] mv;
+                    string nm = "#" + mid;
+                    if (Data.Moves.TryGetValue(mid, out mv)) nm = mv[0];
+                    g.DrawString(nm, Theme.FSmall, text, mx, cy);
+                    mx += g.MeasureString(nm, Theme.FSmall).Width + 14;
+                }
+                y += h + 10;
+            }
+            g.DrawString("（自动提取，仅供参考）", Theme.FSmall, dim, 16, y + 2);
+        }
+    }
+
+    void Switch()
+    {
+        page1.Visible = tab == 0;
+        page2.Visible = tab == 1;
+        page3.Visible = tab == 2;
+        if (tab == 0) page1.BringToFront();
+        if (tab == 1) page2.BringToFront();
+        if (tab == 2) page3.BringToFront();
+        head.Invalidate();
+    }
+}
+
 class BoxPanel : PageBase
 {
     public int SelectedBox;
@@ -2189,7 +2951,7 @@ class BoxPanel : PageBase
                     g.DrawString(Data.ItemLabel(m.Item), Theme.FSmall, bi, tx + iw, row.Y + 7);
 
                 int score = Data.ScoreMon(m);
-                double stv = Math.Max(0.5, Math.Min(5.0, score / 20.0));
+                double stv = Math.Max(0.5, Math.Min(5.0, score / 20.0 + Data.BuildBonus(m.Code)));
                 float sx = row.Right - 108;
                 Theme.DrawStars(g, sx, row.Y + 7, stv);
                 using (var b = new SolidBrush(Theme.Dim))
@@ -2218,6 +2980,8 @@ class DexPanel : PageBase
     readonly ComboBox cType = new ComboBox(), cEv = new ComboBox(), cStar = new ComboBox(), cMap = new ComboBox();
     readonly ListView list = new ListView();
     readonly Timer fillTimer = new Timer();
+    int sortCol = 0;   // default: by the displayed star value
+    bool sortAsc = false;
     readonly List<string[]> pending = new List<string[]>();
     int pendingIndex;
 
@@ -2262,6 +3026,37 @@ class DexPanel : PageBase
         list.View = View.Details; list.FullRowSelect = true;
         list.BackColor = Theme.Card; list.ForeColor = Theme.Text; list.GridLines = false;
         SetupColumns();
+        list.MouseDown += (s2, e2) =>
+        {
+            if (e2.Clicks < 2) return;
+            if (list.SelectedItems.Count == 0) return;
+            int code;
+            if (!int.TryParse(list.SelectedItems[0].Tag != null ? list.SelectedItems[0].Tag.ToString() : "", out code) || code <= 0)
+            {
+                MessageBox.Show("这个改版里没有这只宝可梦的数据", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (DexDetailForm.Current != null && !DexDetailForm.Current.IsDisposed)
+            {
+                DexDetailForm.Current.SetCode(code);
+                DexDetailForm.Current.Activate();
+            }
+            else
+            {
+                var f = new DexDetailForm(code);
+                DexDetailForm.Current = f;
+                f.StartPosition = FormStartPosition.Manual;
+                var cp = Cursor.Position;
+                f.Location = new Point(cp.X - f.Width - 12, cp.Y - 24);
+                f.Show(this);
+            }
+        };
+        list.ColumnClick += (s2, e2) =>
+        {
+            if (sortCol == e2.Column) sortAsc = !sortAsc;
+            else { sortCol = e2.Column; sortAsc = true; }
+            Fill();
+        };
         Controls.Add(list); Controls.Add(bar);
 
         fillTimer.Interval = 16;
@@ -2324,6 +3119,7 @@ class DexPanel : PageBase
         pending.Clear();
         foreach (var row in Data.Dex)
             if (Match(row, q, ty, ev, map, minStar)) pending.Add(row);
+        if (sortCol >= 0) pending.Sort(CompareRows);
         pendingIndex = 0;
 
         list.BeginUpdate();
@@ -2348,10 +3144,14 @@ class DexPanel : PageBase
         int rcode = -1;
         if (row.Length >= 9) int.TryParse(row[8], out rcode);
         string star = Data.DexStarValue(rcode, row[0]).ToString("0.0");
+        string dir = row[5];   // keep the curated recommendation until RecommendDir is verified
         string[] cells = Data.ShowAi
-            ? new[] { star, row[1], row[2], row[3], row[4], row[5], row[6] }
-            : new[] { row[1], row[2], row[3], row[4], row[5], row[6] };
-        return new ListViewItem(cells);
+            ? new[] { star, row[1], row[2], row[3], row[4], dir, row[6] }
+            : new[] { row[1], row[2], row[3], row[4], dir, row[6] };
+        int code2 = rcode > 0 ? rcode : Data.CodeOf(row[1]);
+        var item = new ListViewItem(cells);
+        item.Tag = code2;
+        return item;
     }
 
     public void ApplyAiVisibility()
@@ -2390,6 +3190,32 @@ class DexPanel : PageBase
         list.EndUpdate();
         pending.Clear();
         pendingIndex = 0;
+    }
+
+    double RowStar(string[] row)
+    {
+        int rcode = -1;
+        if (row.Length >= 9) int.TryParse(row[8], out rcode);
+        return Data.DexStarValue(rcode, row[0]);
+    }
+
+    int CompareRows(string[] a, string[] b)
+    {
+        int c = sortCol;
+        bool starCol = Data.ShowAi && c == 0;
+        int idx = Data.ShowAi ? c : c + 1;
+        int r;
+        if (starCol) r = RowStar(a).CompareTo(RowStar(b));
+        else if (c == (Data.ShowAi ? 6 : 5))
+        {
+            int x, y;
+            int.TryParse(a[idx], out x); int.TryParse(b[idx], out y);
+            r = x.CompareTo(y);
+        }
+        else if (idx >= 0 && idx < a.Length && idx < b.Length)
+            r = string.Compare(a[idx], b[idx], StringComparison.CurrentCulture);
+        else r = 0;
+        return sortAsc ? r : -r;
     }
 
     void PumpFill()
@@ -2948,6 +3774,15 @@ class Hud : Form
     [STAThread]
     static void Main(string[] args)
     {
+        if (args != null && args.Length > 1 && args[0] == "--detail")
+        {
+            int dc;
+            if (int.TryParse(args[1], out dc))
+            {
+                Application.Run(new DexDetailForm(dc));
+                return;
+            }
+        }
         if (args != null && args.Length > 0 && args[0] == "--enemytest")
         {
             Bridge.dumpMode = true;
@@ -2996,6 +3831,16 @@ class Hud : Form
                     if (((Data.CatchBits[i / 8] >> (i % 8)) & 1) == 1) allBits.Add(i + 1);
             sb.AppendLine("caught dex list: " + string.Join(",", allBits));
             sb.AppendLine("caught 277=" + Bridge.IsCaught(277) + " 392=" + Bridge.IsCaught(392) + " 95=" + Bridge.IsCaught(95) + " 1=" + Bridge.IsCaught(1));
+            foreach (var row in Data.Dex)
+            {
+                int rc = -1;
+                if (row.Length >= 9) int.TryParse(row[8], out rc);
+                if (rc <= 0) continue;
+                string rd = Data.RecommendDir(rc);
+                if (rd.Length > 0 && rd != row[5]) sb.AppendLine("dir " + row[1] + ": 站=" + row[5] + " 算=" + rd);
+            }
+            foreach (var cc in new[] { 1, 25, 398, 63, 74, 392, 291 })
+                sb.AppendLine("bonus " + Data.MonName(cc) + " dir=" + Data.RecommendDir(cc) + " = " + Data.BuildBonus(cc).ToString("0.00") + " stars=" + Data.DexStarValue(cc, "1.5").ToString("0.0"));
             sb.AppendLine("battleBase=0x" + Bridge.BattleBase.ToString("X"));
             sb.AppendLine("enemySlot=" + Bridge.EnemySlot + " slotB=" + Bridge.EnemySlotB + " cur=" + (Bridge.Enemy != null ? Data.MonName(Bridge.Enemy.Code) : "-"));
             sb.AppendLine("enemyParty=" + Bridge.EnemyParty.Count + " enemy=" + (Bridge.Enemy != null ? 1 : 0) + " enemy2=" + (Bridge.Enemy2 != null ? 1 : 0));
@@ -3059,5 +3904,5 @@ for k, v in P.items():
     out = out.replace('__' + k + '__', v)
 ver = os.environ.get("HUD_VERSION", "1.3.1")
 out = out.replace("__VERSION__", ver)
-io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'HUD2.cs'), 'w', encoding='utf-8-sig', newline='\r\n').write(out)
+io.open(D + r'\HUD2.cs', 'w', encoding='utf-8-sig', newline='\r\n').write(out)
 print('HUD2.cs written, %d chars' % len(out))

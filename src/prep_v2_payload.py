@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Generate HUD v2: tabbed main window (队伍/速查/设置) + separate opponent window."""
-import io, json, difflib, csv, re, os
+import io, json, difflib, csv, re
 
-D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
+D = r'D:\ai\fatFish\_evdata'
 
 def load(name):
     return json.load(io.open(D + '\\' + name, encoding='utf-8'))
@@ -10,6 +10,39 @@ def load(name):
 hnames = load('hnames.json'); hmap = load('hmap.json'); abil = load('abilities.json')
 evy = load('species.json'); itemnames = load('items_hack.json'); drops = load('drops.json')
 dex = load('site_data.json'); names_nat = {k: v['zh'] for k, v in evy.items()}
+NAT2CODE = {int(k): v for k, v in load('nat2code.json').items()}
+LEARNS = {int(k): v for k, v in load('learnsets.json').items()}
+EVO = {int(k): v for k, v in load('evo.json').items()}
+ABILDESC = load('abildesc.json')
+TMMOVES = {int(k): v for k, v in load('tmmoves.json').items()}
+
+def _final_nat():
+    rows = list(csv.DictReader(io.open(D + r'\pokemon_species.csv', encoding='utf-8')))
+    parent = {}
+    for r in rows:
+        parent[int(r['id'])] = int(r['evolves_from_species_id']) if r['evolves_from_species_id'] else None
+    kids = {}
+    for k, v in parent.items():
+        if v:
+            kids.setdefault(v, []).append(k)
+    out = {}
+    for nat in list(parent.keys()):
+        n = nat
+        seen = set()
+        while n in kids and kids[n] and n not in seen:
+            seen.add(n)
+            n = kids[n][0]
+        out[nat] = n
+    return out
+
+FINAL_NAT = _final_nat()
+CODE2NAT = {v: k for k, v in NAT2CODE.items()}
+FINALC = {}
+for code, nat in CODE2NAT.items():
+    fc = NAT2CODE.get(FINAL_NAT.get(nat, nat))
+    if fc:
+        FINALC[code] = fc
+dexidx = load('dexidx.json')
 
 def dict_str(d):
     return '{' + ','.join('{%s,"%s"}' % (k, str(v).replace('"', '\\"')) for k, v in sorted(d.items(), key=lambda kv: int(kv[0]))) + '}'
@@ -103,11 +136,15 @@ CODE_BY_NAME = {}
 for _code, _nm in hnames.items():
     CODE_BY_NAME.setdefault(_nm, int(_code))
 
-def match_code(name):
+def match_code(name, nat=None):
+    # national id is authoritative: the hack renumbered species and names differ
+    if nat is not None:
+        c = NAT2CODE.get(int(nat))
+        if c:
+            return c
     if name in CODE_BY_NAME:
         return CODE_BY_NAME[name]
-    cand = difflib.get_close_matches(name, list(CODE_BY_NAME.keys()), n=1, cutoff=0.45)
-    return CODE_BY_NAME[cand[0]] if cand else -1
+    return -1
 
 rows = []
 map_count = {}
@@ -120,7 +157,7 @@ for r in dex:
             names.append(nm)
         map_count[nm] = map_count.get(nm, 0) + 1
     rows.append('\t'.join([('%.1f' % r['stars']), r['name'], '/'.join(r['types']), r['ev'], locs, r['dir'],
-                            str(r['bst']), '|'.join(names), str(match_code(r['name']))]))
+                            str(r['bst']), '|'.join(names), str(match_code(r['name'], r.get('id')))]))
 dex_src = '\n'.join(rows).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
 
 ORDER = ['101道路', '102道路', '103道路', '104道路', '橙华市', '橙华森林', '116道路', '卡绿隧道',
@@ -163,6 +200,15 @@ PAYLOAD = dict(
     BS=(';'.join('%s:%d,%d,%d,%d,%d,%d' % (c, evy[str(n)]['base']['hp'], evy[str(n)]['base']['attack'], evy[str(n)]['base']['defense'], evy[str(n)]['base']['speed'], evy[str(n)]['base']['special-attack'], evy[str(n)]['base']['special-defense']) for c, n in sorted(hmap.items(), key=lambda kv: int(kv[0])) if str(n) in evy)), ITEM=(';'.join('%s:%s' % (k, v) for k, v in sorted(itemnames.items(), key=lambda kv: int(kv[0])))), DROPS=(';'.join('%s:%s' % (k, v) for k, v in sorted(drops.items(), key=lambda kv: int(kv[0])))),
     TYPES=(';'.join('%s:%s' % (k, v) for k, v in sorted(types.items(), key=lambda kv: int(kv[0])))),
     CHART=chart, MOVES=moves_src, DEX=dex_src, MAPS=maps_src, GROWTH=dict_int(growth),
+    DEXIDX=(';'.join('%s:%s' % kv for kv in sorted(dexidx.items(), key=lambda kv: int(kv[0])))),
+    FINALC=(';'.join('%s:%s' % kv for kv in sorted(FINALC.items()))),
+    LEARN=(';'.join('%s:%s' % (c, ','.join('%d-%d' % (lv, mv) for lv, mv in ls))
+                    for c, ls in sorted(LEARNS.items()))),
+    BUILDS=io.open(D + r'\\builds_payload.txt', encoding='utf-8').read(),
+    ABILDESC=(';'.join('%s|%s' % (k, v.replace(';','，').replace('|','/')) for k, v in sorted(ABILDESC.items()))),
+    EVO=(';'.join('%s:%s' % (c, ','.join('%d/%d/%d' % (m, prm, tgt) for m, prm, tgt in lst))
+                  for c, lst in sorted(EVO.items()))),
+    TMM=(';'.join('%s:%s' % (c, ','.join(str(m) for m in mv)) for c, mv in sorted(TMMOVES.items()))),
 )
 io.open(D + r'\payload_v2.json', 'w', encoding='utf-8').write(json.dumps(PAYLOAD, ensure_ascii=False))
 print('payload ready: DEX rows=%d, names=%d, moves=%d' % (len(rows), len(hnames), len(moves)))
