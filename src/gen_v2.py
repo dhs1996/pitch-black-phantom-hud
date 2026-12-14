@@ -20,6 +20,21 @@ static class Data
     public static readonly Dictionary<int, string[]> Abil = new Dictionary<int, string[]> __ABIL__;
     public static readonly string[][] Natures = __NAT__;
     public static readonly Dictionary<int, int> Growth = new Dictionary<int, int> __GROWTH__;
+    public static readonly Dictionary<int, int> DexIdx = ParseIntPairs("__DEXIDX__");
+    public static byte[] CatchBits;
+    static Dictionary<int, int> ParseIntPairs(string s)
+    {
+        var d = new Dictionary<int, int>();
+        if (s == null) return d;
+        foreach (var part in s.Split(';'))
+        {
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            int k, v;
+            if (int.TryParse(part.Substring(0, c), out k) && int.TryParse(part.Substring(c + 1), out v)) d[k] = v;
+        }
+        return d;
+    }
 
     // Gen3 experience thresholds (rate: 1 slow, 2 medium, 3 fast, 4 medium slow, 5 erratic, 6 fluctuating)
     public static long ExpForLevel(int rate, int n)
@@ -487,6 +502,8 @@ static class Bridge
     public static long BattleBase = -1;   // gBattleMons; battler records 0x100 apart
     public static int EnemyActive;        // opponents actually on the field (1 or 2)
     public static int EnemySlot = -1;     // opposing party index currently on the field
+    public static bool EnemySelectManual;  // player clicked a row to inspect
+    static int lastOnField = -1;
     public static int EnemySlotB = -1;    // second opposing slot (doubles)
     public static int PlayerSlotA = -1;   // party index of battler 0 (-1 = unknown)
     public static int PlayerSlotB = -1;   // party index of battler 1 (doubles)
@@ -774,35 +791,40 @@ static class Bridge
 
     public static bool RefreshData()
     {
-        if (!EnsureProcess()) { Party = new List<Mon>(); Enemy = null; EnemyRaw = null; return false; }
+        if (!EnsureProcess()) { Party = new List<Mon>(); Enemy = null; EnemyRaw = null; Status = "等待模拟器"; return false; }
         if (PartyBase < 0 && !FindParty())
         {
             Status = "没找到队伍数据";
-            Party = new List<Mon>(); Enemy = null; EnemyRaw = null;
-            if (++failCount >= 3) HardReset();
+            if (++failCount >= 6) HardReset();
             return false;
         }
+        try
+        {
+            var cbit = new byte[52];
+            if (ReadBytes(PartyBase - OffParty + 0x2434D, cbit, cbit.Length)) Data.CatchBits = cbit;
+        }
+        catch { }
         var buf = new byte[6 * 100];
         if (!ReadBytes(PartyBase, buf, buf.Length))
         {
-            PartyBase = -1; Status = "读取失败";
-            Party = new List<Mon>(); Enemy = null; EnemyRaw = null;
-            if (++failCount >= 3) HardReset();
+            Status = "读取失败";
+            // a single bad read happens mid-battle; keep showing the last good party
+            if (++failCount >= 6) { PartyBase = -1; HardReset(); }
             return false;
         }
-        Party = new List<Mon>();
+        var parsed = new List<Mon>();
         for (int i = 0; i < 6; i++)
         {
             Mon m;
             if (!ParseMon(buf, i * 100, out m)) break;
-            Party.Add(m);
+            parsed.Add(m);
         }
-        if (Party.Count == 0)
+        if (parsed.Count == 0)
         {
-            PartyBase = -1;
-            if (++failCount >= 3) HardReset();
+            if (++failCount >= 6) { PartyBase = -1; HardReset(); }
             return false;
         }
+        Party = parsed;
         failCount = 0;
         Status = "";
         return true;
@@ -849,7 +871,41 @@ static class Bridge
             EnemyParty.Add(em);
         }
         if (EnemySelect >= EnemyParty.Count) EnemySelect = 0;
-        if (EnemySlot >= 0 && EnemySlot < EnemyParty.Count) Enemy = EnemyParty[EnemySlot];
+
+        EnemySlot = -1; EnemySlotB = -1;
+        if (BattleBase > 0)
+        {
+            var bb = new byte[0x400];
+            if (ReadBytes(BattleBase, bb, bb.Length))
+                for (int i = 2; i < 4; i++)
+                {
+                    int sp = bb[i * 0x100] | (bb[i * 0x100 + 1] << 8);
+                    int hp = bb[i * 0x100 + 0x28] | (bb[i * 0x100 + 0x29] << 8);
+                    if (sp < 1 || sp > 0x19B || hp <= 0) continue;
+                    int idx = -1;
+                    for (int ei = 0; ei < EnemyParty.Count; ei++)
+                        if (EnemyParty[ei].Code == sp) { idx = ei; break; }
+                    if (idx < 0) continue;
+                    if (i == 2) EnemySlot = idx; else EnemySlotB = idx;
+                }
+            if (EnemySlotB == EnemySlot) EnemySlotB = -1;
+        }
+
+        int onField = -1;
+        if (EnemySlot >= 0 && EnemySlot < EnemyParty.Count) onField = EnemySlot;
+        else
+            for (int ei = 0; ei < EnemyParty.Count; ei++)
+                if (EnemyParty[ei].Hp > 0) { onField = ei; break; }
+        if (onField >= 0)
+        {
+            if (!EnemySelectManual || onField != lastOnField)
+            {
+                EnemySelect = onField;
+                EnemySelectManual = false;
+            }
+            lastOnField = onField;
+        }
+        Enemy = ViewEnemy();
         if (EnemySlotB >= 0 && EnemySlotB < EnemyParty.Count) Enemy2 = EnemyParty[EnemySlotB];
         else if (EnemyActive < 2) Enemy2 = null;
     }
@@ -862,11 +918,14 @@ static class Bridge
         if (alloc < 0) return false;
         var buf = new byte[0x40000];
         if (!ReadBytes(alloc, buf, buf.Length)) return false;
-        int lead = Party[0].Code;
         for (int o = 0; o + 0x400 < buf.Length; o += 4)
         {
-            if ((buf[o] | (buf[o + 1] << 8)) != lead) continue;
-            if (buf[o + 0x2A] != Party[0].Level) continue;
+            int sp0 = buf[o] | (buf[o + 1] << 8);
+            int lv0 = buf[o + 0x2A];
+            bool anchor = false;
+            for (int pi = 0; pi < Party.Count; pi++)
+                if (Party[pi].Code == sp0 && Party[pi].Level == lv0) { anchor = true; break; }
+            if (!anchor) continue;
             int sp2 = buf[o + 0x200] | (buf[o + 0x201] << 8);
             if (sp2 < 1 || sp2 > 0x19B) continue;
             int lv2 = buf[o + 0x22A];
@@ -894,22 +953,6 @@ static class Bridge
             if (sp >= 1 && sp <= 0x19B && hp > 0) n++;
         }
         EnemyActive = n;
-
-        EnemySlot = -1; EnemySlotB = -1;
-        for (int i = 2; i < 4; i++)
-        {
-            int sp = b[i * 0x100] | (b[i * 0x100 + 1] << 8);
-            int hp = b[i * 0x100 + 0x28] | (b[i * 0x100 + 0x29] << 8);
-            int lv = b[i * 0x100 + 0x2A];
-            if (sp < 1 || sp > 0x19B || hp <= 0) continue;
-            int idx = -1;
-            if (EnemyParty != null)
-                for (int ei = 0; ei < EnemyParty.Count; ei++)
-                    if (EnemyParty[ei].Code == sp) { idx = ei; break; }
-            if (idx < 0) continue;
-            if (i == 2) EnemySlot = idx; else EnemySlotB = idx;
-        }
-        if (EnemySlotB == EnemySlot) EnemySlotB = -1;
 
         PlayerSlotA = -1; PlayerSlotB = -1;
         for (int i = 0; i < 2; i++)
@@ -1262,6 +1305,17 @@ static class Bridge
         BoxesFresh = true;
         BoxSource = "live";
         SaveBoxesToCache(buf, total);
+    }
+
+    public static bool IsCaught(int code)
+    {
+        var bits = Data.CatchBits;
+        if (bits == null) return false;
+        int di;
+        if (!Data.DexIdx.TryGetValue(code, out di) || di <= 0) return false;
+        int bit = di - 1;
+        if (bit < 0 || bit / 8 >= bits.Length) return false;
+        return ((bits[bit / 8] >> (bit % 8)) & 1) == 1;
     }
 
     public static bool ReadPos(out int x, out int y)
@@ -1792,12 +1846,13 @@ class EnemyForm : Form
         // clicking the opposing team list selects a Pokémon instead of dragging the window
         if (Slot == 0 && Bridge.EnemyParty.Count > 1)
         {
-            int listW = 150;
+            int listW = 172;
             int cardH = Height - 44;
             int lx = Width - 8 - listW;
             if (e.X >= lx && e.X <= lx + listW - 6 && e.Y >= 36 && e.Y < 36 + cardH)
             {
                 int idx = (e.Y - 36 - 20) / 26;
+                Bridge.EnemySelectManual = true;
                 if (idx >= 0 && idx < Bridge.EnemyParty.Count) Bridge.EnemySelect = idx;
                 Invalidate();
                 return;
@@ -1870,7 +1925,7 @@ class EnemyForm : Form
         foreach (var am in actives)
             foreach (var mid in am.Moves4) if (mid != 0) moveCount++;
         int cardH = 106 + moveCount * 17 + (actives.Count - 1) * 20;
-        int listW = (Slot == 0 && Bridge.EnemyParty.Count > 1) ? 150 : 0;
+        int listW = (Slot == 0 && Bridge.EnemyParty.Count > 1) ? 172 : 0;
         int listNeed = 20 + Math.Min(6, Bridge.EnemyParty.Count) * 26 + 10;
         int wantH = 36 + Math.Max(cardH, listNeed) + 10;
         if (Height != wantH) Height = wantH;
@@ -2001,10 +2056,12 @@ class EnemyForm : Form
         }
 
         // opposing team list on the right; click a row to inspect that Pokémon
+        int listBottom = card.Bottom;
         if (listW > 0)
         {
             int lx = card.Right + 6, ly = card.Y;
-            int lh = Math.Min(card.Height, Bridge.EnemyParty.Count * 26 + 8);
+            int lh = 20 + Math.Min(6, Bridge.EnemyParty.Count) * 26 + 8;
+            listBottom = ly + lh;
             var panel = new Rectangle(lx, ly, listW - 6, lh);
             Theme.FillRound(g, Theme.Card, panel, 8);
             Theme.StrokeRound(g, Theme.Line, panel, 8, 1.2f);
@@ -2021,11 +2078,14 @@ class EnemyForm : Form
                 using (var bn = new SolidBrush(sel ? Theme.Text : Theme.Dim))
                     g.DrawString(Data.MonName(eo.Code), Theme.FSmall, bn, row.X + 6, row.Y + 2);
                 float tpx = row.X + 52;
+                float tlimit = row.Right - 52;
                 foreach (var tpn in Data.TypeOf(eo.Code).Split('/'))
                 {
+                    float twd = g.MeasureString(tpn, Theme.FSmall).Width;
+                    if (tpx + twd > tlimit) break;
                     using (var bt = new SolidBrush(Theme.TypeColor(tpn)))
                         g.DrawString(tpn, Theme.FSmall, bt, tpx, row.Y + 2);
-                    tpx += g.MeasureString(tpn, Theme.FSmall).Width + 1;
+                    tpx += twd + 1;
                 }
                 using (var bl = new SolidBrush(Theme.Dim))
                     g.DrawString("Lv" + eo.Level, Theme.FSmall, bl, row.X + 6, row.Y + 12);
@@ -2037,7 +2097,7 @@ class EnemyForm : Form
             }
         }
 
-        Height = card.Bottom + 8;
+        Height = Math.Max(card.Bottom, listBottom) + 8;
     }
 }
 
@@ -2888,14 +2948,56 @@ class Hud : Form
     [STAThread]
     static void Main(string[] args)
     {
+        if (args != null && args.Length > 0 && args[0] == "--enemytest")
+        {
+            Bridge.dumpMode = true;
+            Bridge.RefreshData();
+            Bridge.EnemyParty = new List<Mon>();
+            int[] codes = { 95, 320, 246, 74, 75, 76 };
+            int[] levels = { 15, 15, 18, 22, 24, 26 };
+            int[] hps = { 0, 0, 50, 40, 44, 60 };
+            for (int i = 0; i < 6; i++)
+            {
+                var fm = new Mon();
+                fm.Code = codes[i];
+                fm.Level = levels[i];
+                fm.MaxHp = hps[i] + 10;
+                fm.Hp = hps[i];
+                fm.Pid = (uint)(0x1000 + i * 37);
+                fm.Nature = i % 25;
+                fm.Item = 0;
+                fm.Moves4 = new int[] { 33, 0, 0, 0 };
+                Bridge.EnemyParty.Add(fm);
+            }
+            Bridge.EnemySelect = 2;
+            Bridge.Enemy = Bridge.EnemyParty[2];
+            var ef = new EnemyForm();
+            ef.Slot = 0;
+            ef.Show();
+            Application.Run(ef);
+            return;
+        }
         if (args != null && args.Length > 0 && args[0] == "--dump")
         {
             Bridge.dumpMode = true;
             Bridge.RefreshData();
+            Bridge.RefreshBattle();
+            Bridge.RefreshEnemy();
             var sb = new System.Text.StringBuilder();
             sb.AppendLine(Bridge.DumpLog.ToString());
             sb.AppendLine(Bridge.DumpRanges());
             sb.AppendLine("chosen partyBase=0x" + Bridge.PartyBase.ToString("X"));
+            sb.AppendLine("catchBits=" + (Data.CatchBits == null ? "null" : BitConverter.ToString(Data.CatchBits).Replace("-", "").Substring(0, 24)));
+            foreach (var pm in Bridge.Party)
+                sb.AppendLine("party caught: " + Data.MonName(pm.Code) + " code=" + pm.Code + " dex=" + (Data.DexIdx.ContainsKey(pm.Code) ? Data.DexIdx[pm.Code].ToString() : "?") + " caught=" + Bridge.IsCaught(pm.Code));
+            var allBits = new List<int>();
+            if (Data.CatchBits != null)
+                for (int i = 0; i < Data.CatchBits.Length * 8 && i < 411; i++)
+                    if (((Data.CatchBits[i / 8] >> (i % 8)) & 1) == 1) allBits.Add(i + 1);
+            sb.AppendLine("caught dex list: " + string.Join(",", allBits));
+            sb.AppendLine("caught 277=" + Bridge.IsCaught(277) + " 392=" + Bridge.IsCaught(392) + " 95=" + Bridge.IsCaught(95) + " 1=" + Bridge.IsCaught(1));
+            sb.AppendLine("battleBase=0x" + Bridge.BattleBase.ToString("X"));
+            sb.AppendLine("enemySlot=" + Bridge.EnemySlot + " slotB=" + Bridge.EnemySlotB + " cur=" + (Bridge.Enemy != null ? Data.MonName(Bridge.Enemy.Code) : "-"));
             sb.AppendLine("enemyParty=" + Bridge.EnemyParty.Count + " enemy=" + (Bridge.Enemy != null ? 1 : 0) + " enemy2=" + (Bridge.Enemy2 != null ? 1 : 0));
             {
                 var rawAll = new byte[600];
