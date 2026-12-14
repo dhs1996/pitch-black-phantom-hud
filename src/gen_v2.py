@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Emit HUD v2 C# source (tabbed UI + separate opponent window)."""
-import os, io, json
+import io, json, os
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 P = json.load(io.open(D + r'\payload_v2.json', encoding='utf-8'))
@@ -58,6 +58,28 @@ static class Data
     }
     public static readonly Dictionary<int, int[]> Tmm = ParseLearn("__TMM__");
     public static readonly Dictionary<int, int[]> LearnPairs = ParseLearnPairs("__LEARN__");
+    public static readonly Dictionary<int, int> MovePP = ParseIntMap("__PP__");
+    static Dictionary<int, int> ParseIntMap(string raw)
+    {
+        var d = new Dictionary<int, int>();
+        if (raw == null) return d;
+        foreach (var part in raw.Split(';'))
+        {
+            int c = part.IndexOf(':');
+            if (c <= 0) continue;
+            int k, v;
+            if (int.TryParse(part.Substring(0, c), out k) && int.TryParse(part.Substring(c + 1), out v)) d[k] = v;
+        }
+        return d;
+    }
+
+    public static int MaxPP(int moveId, int bonus)
+    {
+        int b;
+        if (!MovePP.TryGetValue(moveId, out b)) return -1;
+        return b + (b / 5) * bonus;
+    }
+
     public static readonly Dictionary<string, string> AbilDesc = ParseStrMap("__ABILDESC__");
     static Dictionary<string, string> ParseStrMap(string raw)
     {
@@ -678,6 +700,8 @@ class Mon
     public int Atk, Def, Spe, Spa, Spd;
     public int[] Ev = new int[6], Iv = new int[6];
     public int[] Moves4 = new int[4];
+    public int[] Pp4 = new int[4];
+    public int PpBonus;
     public int Slot;
     public uint Pid;
     public uint Exp;
@@ -789,8 +813,11 @@ static class Bridge
         mm.Spe = U16(b, o + 0x5E); mm.Spa = U16(b, o + 0x60); mm.Spd = U16(b, o + 0x62);
         mm.Item = U16(dec, gp + 2);
         mm.Exp = U32(dec, gp + 4);
+        mm.PpBonus = dec[gp + 8];
+        mm.PpBonus = dec[gp + 8];
         mm.Status = b[o + 0x50];
         for (int i = 0; i < 4; i++) mm.Moves4[i] = U16(dec, ap + i * 2);
+        for (int i = 0; i < 4; i++) mm.Pp4[i] = dec[ap + 8 + i];
         for (int i = 0; i < 6; i++) mm.Ev[i] = dec[ep + i];
         int ivw = U16(dec, mp + 4) | (U16(dec, mp + 6) << 16);
         for (int i = 0; i < 6; i++) mm.Iv[i] = (ivw >> (i * 5)) & 31;
@@ -1234,6 +1261,7 @@ static class Bridge
         if (!Data.Growth.TryGetValue(code, out rate)) rate = 2;
         mm.Level = Data.LevelFromExp(rate, exp);
         for (int i = 0; i < 4; i++) mm.Moves4[i] = U16(dec, ap + i * 2);
+        for (int i = 0; i < 4; i++) mm.Pp4[i] = dec[ap + 8 + i];
         for (int i = 0; i < 6; i++) mm.Ev[i] = dec[ep + i];
         int ivw = U16(dec, mp + 4) | (U16(dec, mp + 6) << 16);
         for (int i = 0; i < 6; i++) mm.Iv[i] = (ivw >> (i * 5)) & 31;
@@ -1681,6 +1709,24 @@ class Theme
             g.DrawString(type, FChip, b, x + 5, y + 1);
         return w;
     }
+    public static Color Blend(Color a, Color b, double t)
+    {
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        return Color.FromArgb(
+            (int)(a.R + (b.R - a.R) * t),
+            (int)(a.G + (b.G - a.G) * t),
+            (int)(a.B + (b.B - a.B) * t));
+    }
+
+    public static Color PpColor(int rem, int max)
+    {
+        if (max <= 0) return Dim;
+        double f = 1.0 - rem / (double)max;
+        if (rem <= 0) f = 1.0;
+        return Blend(Text, Bad, f);
+    }
+
     public static float DrawStars(Graphics g, float x, float y, double stars)
     {
         float cell = g.MeasureString("★", FStar).Width * 0.82f;
@@ -1819,13 +1865,13 @@ class MovePopupForm : Form
 {
     public static MovePopupForm Current;
 
-    public MovePopupForm(int code, int[] moves)
+    public MovePopupForm(int code, int[] moves, int[] pp, int bonus)
     {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
         BackColor = Theme.Card;
-        Width = 286; Height = 26 + 4 * 26 + 10;
+        Width = 340; Height = 26 + 4 * 26 + 10;
         DoubleBuffered = true;
         Paint += (s2, e2) =>
         {
@@ -1837,9 +1883,11 @@ class MovePopupForm : Form
             using (var dim = new SolidBrush(Theme.Dim))
             {
                 g.DrawString(Data.MonName(code) + " 的招式", Theme.FSmall, dim, 10, 6);
+                g.DrawString("PP", Theme.FSmall, dim, 268, 6);
                 int y = 28;
-                foreach (var mid in moves)
+                for (int mi = 0; mi < moves.Length; mi++)
                 {
+                    int mid = moves[mi];
                     if (mid == 0) continue;
                     string[] mv;
                     string nm = "#" + mid, tp = "?", pw = "-", cl = "-";
@@ -1849,9 +1897,16 @@ class MovePopupForm : Form
                         if (cl == "变") pw = "-";
                     }
                     g.DrawString(nm, Theme.FSmall, text, 10, y - 1);
-                    float chipW = Theme.TypeChip(g, tp, 116, y - 2);
-                    g.DrawString(pw, Theme.FSmall, dim, 116 + chipW + 8, y);
+                    float chipW = Theme.TypeChip(g, tp, 112, y - 2);
+                    g.DrawString(pw, Theme.FSmall, dim, 112 + chipW + 8, y);
                     g.DrawString(cl, Theme.FSmall, dim, 236, y);
+                    int rem = pp != null && mi < pp.Length ? pp[mi] : -1;
+                    int mx2 = Data.MaxPP(mid, (bonus >> (mi * 2)) & 3);
+                    if (rem >= 0)
+                    {
+                        using (var bpp = new SolidBrush(Theme.PpColor(rem, mx2 < 0 ? rem : mx2)))
+                            g.DrawString(mx2 >= 0 ? rem + "/" + mx2 : rem.ToString(), Theme.FSmall, bpp, 268, y);
+                    }
                     y += 26;
                 }
             }
@@ -1860,10 +1915,10 @@ class MovePopupForm : Form
         FormClosed += (s2, e2) => { if (Current == this) Current = null; };
     }
 
-    public static void ShowFor(int code, int[] moves, Point screenRight)
+    public static void ShowFor(int code, int[] moves, int[] pp, int bonus, Point screenRight)
     {
         if (Current != null && !Current.IsDisposed) Current.Close();
-        var f = new MovePopupForm(code, moves);
+        var f = new MovePopupForm(code, moves, pp, bonus);
         f.StartPosition = FormStartPosition.Manual;
         f.Location = new Point(screenRight.X - f.Width - 8, screenRight.Y);
         Current = f;
@@ -1917,7 +1972,7 @@ class PartyPanel : PageBase
                 {
                     var mon = Bridge.Party[idx];
                     var scr = PointToScreen(new Point(bMoves.X, bMoves.Y));
-                    MovePopupForm.ShowFor(mon.Code, mon.Moves4, scr);
+                    MovePopupForm.ShowFor(mon.Code, mon.Moves4, mon.Pp4, mon.PpBonus, scr);
                 }
                 return;
             }
@@ -2418,8 +2473,9 @@ class EnemyForm : Form
                 string who = (activeIdx[ai] + 1) + "号位 ";
                 g.DrawString(who + Data.MonName(atkMon.Code) + " 的招式", Theme.FSmall, brDim, card.X + 10, cy);
                 cy += 16;
-                foreach (var mid in atkMon.Moves4)
+                for (int mi2 = 0; mi2 < atkMon.Moves4.Length; mi2++)
                 {
+                    int mid = atkMon.Moves4[mi2];
                     if (mid == 0) continue;
                     string nm = Data.Moves.ContainsKey(mid) ? Data.Moves[mid][0] : ("#" + mid);
                     string cls = Data.Moves.ContainsKey(mid) ? Data.Moves[mid][3] : "?";
@@ -2427,6 +2483,14 @@ class EnemyForm : Form
                     float mx = card.X + 12;
                     mx += Theme.TypeChip(g, tp, mx, cy) + 4;
                     g.DrawString(nm, Theme.FSmall, brText, mx + 4, cy - 1);
+                    mx += 4 + g.MeasureString(nm, Theme.FSmall).Width + 6;
+                    int rem = mi2 < atkMon.Pp4.Length ? atkMon.Pp4[mi2] : -1;
+                    int mxp = Data.MaxPP(mid, (atkMon.PpBonus >> (mi2 * 2)) & 3);
+                    if (rem >= 0)
+                    {
+                        using (var bpp = new SolidBrush(Theme.PpColor(rem, mxp < 0 ? rem : mxp)))
+                            g.DrawString(mxp >= 0 ? "PP" + rem + "/" + mxp : "PP" + rem, Theme.FSmall, bpp, mx, cy - 1);
+                    }
                     if (Data.Moves.ContainsKey(mid) && cls != "变")
                     {
                         int power = int.Parse(Data.Moves[mid][1]);

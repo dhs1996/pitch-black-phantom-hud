@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Generate HUD v2: tabbed main window (队伍/速查/设置) + separate opponent window."""
-import os, io, json, difflib, csv, re
+import io, json, difflib, csv, re, os
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 
@@ -14,6 +14,7 @@ NAT2CODE = {int(k): v for k, v in load('nat2code.json').items()}
 LEARNS = {int(k): v for k, v in load('learnsets.json').items()}
 EVO = {int(k): v for k, v in load('evo.json').items()}
 ABILDESC = load('abildesc.json')
+PP = load('pp.json')
 TMMOVES = {int(k): v for k, v in load('tmmoves.json').items()}
 
 def _final_nat():
@@ -205,6 +206,7 @@ PAYLOAD = dict(
     LEARN=(';'.join('%s:%s' % (c, ','.join('%d-%d' % (lv, mv) for lv, mv in ls))
                     for c, ls in sorted(LEARNS.items()))),
     BUILDS=io.open(D + r'\\builds_payload.txt', encoding='utf-8').read(),
+    PP=(';'.join('%s:%s' % (k, v) for k, v in sorted(PP.items(), key=lambda kv: int(kv[0])))),
     ABILDESC=(';'.join('%s|%s' % (k, v.replace(';','，').replace('|','/')) for k, v in sorted(ABILDESC.items()))),
     EVO=(';'.join('%s:%s' % (c, ','.join('%d/%d/%d' % (m, prm, tgt) for m, prm, tgt in lst))
                   for c, lst in sorted(EVO.items()))),
