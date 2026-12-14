@@ -3904,5 +3904,5 @@ for k, v in P.items():
     out = out.replace('__' + k + '__', v)
 ver = os.environ.get("HUD_VERSION", "1.3.1")
 out = out.replace("__VERSION__", ver)
-io.open(D + r'\HUD2.cs', 'w', encoding='utf-8-sig', newline='\r\n').write(out)
+io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'HUD2.cs'), 'w', encoding='utf-8-sig', newline='\r\n').write(out)
 print('HUD2.cs written, %d chars' % len(out))
