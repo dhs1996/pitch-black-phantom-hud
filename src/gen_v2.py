@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Emit HUD v2 C# source (tabbed UI + separate opponent window)."""
-import io, json, os
+import os, io, json
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 P = json.load(io.open(D + r'\payload_v2.json', encoding='utf-8'))
