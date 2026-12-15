@@ -2404,7 +2404,7 @@ class EnemyForm : Form
             if (Data.ShowAi)
             {
                 int score2 = Data.ScoreMon(en);
-                double st2 = Math.Max(0.5, Math.Min(5.0, score2 / 20.0));
+                double st2 = Math.Max(0.5, Math.Min(5.0, score2 / 20.0 + Data.BuildBonus(en.Code)));
                 float sw2 = Theme.DrawStars(g, starX2, cy, st2);
                 string stTxt2 = "(" + st2.ToString("0.0") + ")";
                 using (var b = new SolidBrush(Theme.Dim))
