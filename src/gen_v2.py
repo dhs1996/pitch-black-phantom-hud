@@ -2006,12 +2006,9 @@ class PartyPanel : PageBase
             foreach (var m in Bridge.Party)
             {
                 slotNo++;
-                // same numbers as the dex "上限" column: final evolution base stats
+                // base stats of the current evolution stage
                 int[] bs;
-                int[] fin;
-                if (Data.FinalStats.TryGetValue(m.Code, out fin) && fin.Length >= 7)
-                    bs = new[] { fin[6], fin[1], fin[4], fin[3], fin[2], fin[5] };
-                else if (!Data.BaseStats.TryGetValue(m.Code, out bs))
+                if (!Data.BaseStats.TryGetValue(m.Code, out bs))
                     bs = new[] { 0, 0, 0, 0, 0, 0 };
                 int[] cur = new int[] { m.MaxHp, m.Atk, m.Def, m.Spe, m.Spa, m.Spd };
                 string ivTxt = "能力值  " + StatBlock(Data.StatShort, cur);
