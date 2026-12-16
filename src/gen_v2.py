@@ -121,14 +121,30 @@ static class Data
 
     public static string EvoLabel(int method, int param)
     {
+        if (method == 1) return "亲密度";
+        if (method == 2) return "白天亲密度";
+        if (method == 3) return "夜晚亲密度";
         if (method == 4) return "Lv" + param;
         if (method == 5) return "通信交换";
-        if (method == 6) return "交换+道具";
+        if (method == 6)
+        {
+            string it = ItemLabel(param);
+            return it.StartsWith("#") ? "交换+道具" : "交换+" + it;
+        }
         if (method == 7)
         {
             string it = ItemLabel(param);
+            int cut = it.IndexOf('(');
+            if (cut > 0) it = it.Substring(0, cut);
             return it.StartsWith("#") ? "使用道具" : "使用" + it;
         }
+        if (method == 8) return "Lv" + param + " 攻击>防御";
+        if (method == 9) return "Lv" + param + " 攻击=防御";
+        if (method == 10) return "Lv" + param + " 攻击<防御";
+        if (method == 11 || method == 12) return "Lv" + param + "（随机）";
+        if (method == 13) return "Lv" + param;
+        if (method == 14) return "Lv" + param + "（有空位）";
+        if (method == 15) return "美丽度" + param;
         return "特殊条件";
     }
     static Dictionary<int, int[]> ParseLearnPairs(string raw)
@@ -635,15 +651,28 @@ static class Data
 
     public static readonly Dictionary<string, int> AbilPts = new Dictionary<string, int>
     {
-        { "威吓", 10 }, { "浮游", 10 }, { "大力士", 10 }, { "瑜伽之力", 10 }, { "加速", 10 },
-        { "神奇守护", 10 }, { "变幻自如", 10 }, { "舍身", 9 }, { "技术高手", 9 }, { "多重鳞片", 9 },
-        { "毛皮大衣", 9 }, { "恶作剧之心", 9 }, { "魔法反射", 8 }, { "再生力", 8 }, { "自然回复", 7 },
-        { "蓄水", 7 }, { "蓄电", 7 }, { "引火", 7 }, { "避雷针", 7 }, { "同步", 6 }, { "复制", 6 },
-        { "结实", 6 }, { "坚硬", 6 }, { "精神力", 5 }, { "孢子", 5 }, { "静电", 4 }, { "锐利目光", 4 },
-        { "脱皮", 4 }, { "沙隐", 3 }, { "雪隐", 3 }, { "不屈之心", 3 }, { "虫之预感", 3 },
-        { "猛火", 3 }, { "激流", 3 }, { "茂盛", 3 },
-        { "飞毛腿", 3 }, { "逃跑", -6 }, { "逃足", -6 }, { "蹒跚", -6 }, { "懒惰", -12 }, { "慢启动", -12 },
-        { "笨拙", -8 }, { "无防守", -8 }, { "心情不定", -10 }, { "懦弱", -10 }
+        { "威吓", 10 }, { "飘浮", 10 }, { "大力士", 10 }, { "加速", 10 }, { "神奇守护", 10 }, { "多重鳞片", 10 },
+        { "恶作剧之心", 10 }, { "变幻自如", 10 }, { "技术高手", 9 }, { "舍身", 9 }, { "再生力", 9 }, { "魔法镜", 9 },
+        { "魔法防守", 9 }, { "自信过度", 9 }, { "踩影", 9 }, { "纯朴", 9 }, { "胆怯", 8 }, { "下载", 8 }, { "坚硬岩石", 8 }, { "适应力", 8 },
+        { "铁拳", 8 }, { "过滤", 8 }, { "储水", 7 }, { "蓄电", 7 }, { "引火", 7 }, { "避雷针", 7 }, { "日照", 7 },
+        { "降雨", 7 }, { "扬沙", 7 }, { "降雪", 7 }, { "干燥皮肤", 7 }, { "叶绿素", 7 }, { "悠游自如", 7 }, { "拨沙", 7 },
+        { "自然回复", 7 }, { "正义之心", 7 }, { "食草", 7 }, { "神奇鳞片", 7 }, { "毅力", 6 }, { "活力", 6 }, { "复眼", 6 },
+        { "天恩", 6 }, { "同步", 6 }, { "复制", 6 }, { "结实", 6 }, { "坚硬脑袋", 6 }, { "精神力", 5 }, { "孢子", 5 },
+        { "静电", 4 }, { "锐利目光", 4 }, { "蜕皮", 4 }, { "沙隐", 3 }, { "雪隐", 3 }, { "不屈之心", 3 }, { "虫之预感", 3 },
+        { "猛火", 3 }, { "激流", 3 }, { "茂盛", 3 }, { "飞毛腿", 3 }, { "柔软", 3 }, { "我行我素", 3 }, { "迟钝", 3 },
+        { "干劲", 3 }, { "单纯", 3 }, { "沙穴", 3 }, { "沙之力", 3 }, { "冰冻之躯", 3 }, { "湿润之躯", 3 }, { "火焰之躯", 3 },
+        { "雨盘", 3 }, { "梦魇", 3 }, { "奇迹皮肤", 3 }, { "防尘", 3 }, { "变色", 3 }, { "磁力", 3 }, { "战斗盔甲", 3 },
+        { "硬壳盔甲", 3 }, { "白色烟雾", 3 }, { "气闸", 3 }, { "无关天气", 3 }, { "黏着", 2 }, { "毒刺", 2 }, { "污泥浆", 2 },
+        { "早起", 2 }, { "不眠", 2 }, { "斗争心", 2 }, { "怪力钳", 2 }, { "捡拾", 2 }, { "正电", 2 }, { "负电", 2 },
+        { "察觉", 2 }, { "危险预知", 2 }, { "预知梦", 2 }, { "心灵感应", 2 }, { "紧张感", 2 }, { "轻金属", 2 }, { "重金属", 2 },
+        { "诅咒之躯", 4 }, { "铁刺", 4 }, { "顺手牵羊", 4 }, { "收获", 4 }, { "迷人之躯", 4 }, { "狙击手", 4 }, { "超幸运", 4 },
+        { "有色眼镜", 5 }, { "分析", 5 }, { "连续攻击", 5 }, { "胜利之星", 4 }, { "压迫感", 5 }, { "电气引擎", 5 }, { "引水", 5 },
+        { "厚脂肪", 5 }, { "免疫", 5 }, { "毒疗", 5 }, { "治愈之心", 4 }, { "友好防守", 3 }, { "鳞粉", 3 }, { "隔音", 4 },
+        { "水幕", 4 }, { "湿气", 3 }, { "逃跑", -6 }, { "蹒跚", -6 }, { "懒惰", -12 }, { "慢启动", -12 }, { "笨拙", -8 },
+        { "无防守", -8 }, { "阴晴不定", -10 }, { "懦弱", -10 }, { "心情不定", -10 }, { "涡轮火焰", 6 }, { "兆级电压", 6 },
+        { "变身者", 6 }, { "幻觉", 6 }, { "唱反调", 7 }, { "不服输", 6 }, { "破格", 6 }, { "强行", 6 }, { "恶臭", -2 },
+        { "轻装", 7 }, { "中毒激升", 4 }, { "太阳之力", 4 }, { "引爆", 3 }, { "恒净之躯", 4 },
+        { "胆量", 5 }, { "粗糙皮肤", 4 }, { "贪吃鬼", 3 }, { "叶子防守", 2 }, { "吸盘", 2 }, { "愤怒穴位", 2 }
     };
 
     public static int Score(int code, string ability)
@@ -2742,7 +2771,7 @@ class DexDetailForm : Form
             }
             y += 8;
 
-            // evolution chain as boxes: walk to the base form, then forward
+            // evolution tree: walk to the base form, then follow single-child steps
             g.DrawString("进化", Theme.FSmall, dim, lx, y);
             int root = code;
             for (int guard = 0; guard < 6; guard++)
@@ -2754,54 +2783,65 @@ class DexDetailForm : Form
                 if (pv < 0) break;
                 root = pv;
             }
-            // ancestors of the current species: the chain must follow this branch
-            var anc = new HashSet<int>();
-            int walk = code;
-            for (int guard2 = 0; guard2 < 6; guard2++)
-            {
-                anc.Add(walk);
-                int pv2 = -1;
-                foreach (var kv in Data.Evo)
-                    foreach (var e in kv.Value)
-                        if (e[2] == walk) pv2 = kv.Key;
-                if (pv2 < 0) break;
-                walk = pv2;
-            }
-            var chain = new List<int>();
-            var chainLv = new List<string>();
-            chain.Add(root);
-            chainLv.Add("");
+            var spine = new List<int>();
+            var spineLbl = new List<string>();
+            spine.Add(root);
+            spineLbl.Add("");
             int cur2 = root;
-            for (int st = 0; st < 3; st++)
+            for (int st = 0; st < 4; st++)
             {
                 List<int[]> nx2;
-                if (!Data.Evo.TryGetValue(cur2, out nx2) || nx2.Count == 0) break;
-                int[] pick = nx2[0];
-                foreach (var e in nx2) if (anc.Contains(e[2])) { pick = e; break; }
-                chain.Add(pick[2]);
-                chainLv.Add(Data.EvoLabel(pick[0], pick[1]));
-                cur2 = pick[2];
+                if (!Data.Evo.TryGetValue(cur2, out nx2) || nx2.Count != 1) break;
+                spine.Add(nx2[0][2]);
+                spineLbl.Add(Data.EvoLabel(nx2[0][0], nx2[0][1]));
+                cur2 = nx2[0][2];
             }
             float bx = vx, by = y - 4;
             const int bw = 96, bh = 52;
-            for (int st = 0; st < chain.Count; st++)
+            float lastBoxX = bx;
+            for (int st = 0; st < spine.Count; st++)
             {
                 if (st > 0)
                 {
-                    g.DrawString(chainLv[st], Theme.FSmall, dim, bx, by + 2);
+                    g.DrawString(spineLbl[st], Theme.FSmall, dim, bx, by + 2);
                     bx += 32;
                     g.DrawString("→", Theme.FName, dim, bx - 6, by + 14);
                     bx += 20;
                 }
-                DrawEvoBox(g, bx, by, bw, bh, chain[st], text, dim);
-                if (chain[st] != code)
+                DrawEvoBox(g, bx, by, bw, bh, spine[st], text, dim);
+                if (spine[st] != code)
                 {
                     linkRects.Add(new Rectangle((int)bx, (int)by, bw, bh));
-                    linkCodes.Add(chain[st]);
+                    linkCodes.Add(spine[st]);
                 }
+                lastBoxX = bx;
                 bx += bw + 4;
             }
-            y += bh + 16;
+            float evoH = bh;
+            List<int[]> br;
+            if (Data.Evo.TryGetValue(cur2, out br) && br.Count > 1)
+            {
+                float ax = lastBoxX + bw + 10;
+                int cols = br.Count > 3 ? 2 : 1;
+                int rows = (br.Count + cols - 1) / cols;
+                for (int bi = 0; bi < br.Count; bi++)
+                {
+                    int col = bi % cols, row = bi / cols;
+                    float cx = ax + (cols == 1 ? 22 : col * (bw + 40));
+                    float ry = by + row * (bh + 34);
+                    string lbl = Data.EvoLabel(br[bi][0], br[bi][1]);
+                    g.DrawString(lbl, Theme.FSmall, dim, cx + 2, ry - 14);
+                    if (cols == 1) g.DrawString("→", Theme.FName, dim, cx - 22, ry + 12);
+                    DrawEvoBox(g, cx, ry, bw, bh, br[bi][2], text, dim);
+                    if (br[bi][2] != code)
+                    {
+                        linkRects.Add(new Rectangle((int)cx, (int)ry, bw, bh));
+                        linkCodes.Add(br[bi][2]);
+                    }
+                }
+                evoH = (rows - 1) * (bh + 34) + bh;
+            }
+            y += (int)(evoH + 16);
 
             int[] bsNow;
             Data.BaseStats.TryGetValue(code, out bsNow);
@@ -2881,21 +2921,21 @@ class DexDetailForm : Form
             int idx = 1;
             foreach (var bi in bl)
             {
-                int h = 122;
+                int h = 104;
                 var card = new Rectangle(12, y, page3.Width - 24, h);
                 Theme.FillRound(g, Theme.Card, card, 10);
                 Theme.StrokeRound(g, Theme.Line, card, 10, 1.2f);
-                g.DrawString("配置 " + idx++, Theme.FName, text, card.X + 14, card.Y + 8);
-                int cy = card.Y + 36;
+                g.DrawString("配置 " + idx++, Theme.FName, text, card.X + 14, card.Y + 4);
+                int cy = card.Y + 26;
                 g.DrawString("特性", Theme.FSmall, dim, card.X + 18, cy);
                 g.DrawString(bi.Ability.Length > 0 ? bi.Ability : "-", Theme.FSmall, text, card.X + 66, cy);
-                cy += 20;
+                cy += 18;
                 g.DrawString("性格", Theme.FSmall, dim, card.X + 18, cy);
                 g.DrawString(bi.Nature.Length > 0 ? bi.Nature : "-", Theme.FSmall, text, card.X + 66, cy);
-                cy += 20;
+                cy += 18;
                 g.DrawString("努力", Theme.FSmall, dim, card.X + 18, cy);
                 g.DrawString(bi.Ev.Length > 0 ? bi.Ev : "-", Theme.FSmall, text, card.X + 66, cy);
-                cy += 20;
+                cy += 18;
                 g.DrawString("招式", Theme.FSmall, dim, card.X + 18, cy);
                 float mx = card.X + 66;
                 foreach (var mid in bi.Moves)
@@ -2906,7 +2946,7 @@ class DexDetailForm : Form
                     g.DrawString(nm, Theme.FSmall, text, mx, cy);
                     mx += g.MeasureString(nm, Theme.FSmall).Width + 14;
                 }
-                y += h + 10;
+                y += h + 8;
             }
             g.DrawString("（自动提取，仅供参考）", Theme.FSmall, dim, 16, y + 2);
         }
@@ -3702,7 +3742,16 @@ class Hud : Form
         {
             try
             {
-                var cand = System.IO.Directory.GetFiles(Application.StartupPath, "*.sav");
+                var candList = new List<string>();
+                candList.AddRange(System.IO.Directory.GetFiles(Application.StartupPath, "*.sav"));
+                try
+                {
+                    string parentDir = System.IO.Path.GetDirectoryName(Application.StartupPath);
+                    if (parentDir != null && System.IO.Directory.Exists(parentDir))
+                        candList.AddRange(System.IO.Directory.GetFiles(parentDir, "*.sav"));
+                }
+                catch { }
+                var cand = candList.ToArray();
                 var pref = new List<string>();
                 foreach (var c in cand)
                     if (System.IO.Path.GetFileName(c).Contains("漆黑")) pref.Add(c);
