@@ -1154,16 +1154,17 @@ static class Bridge
         {
             var bb = new byte[0x400];
             if (ReadBytes(BattleBase, bb, bb.Length))
-                for (int i = 2; i < 4; i++)
+                for (int k = 0; k < 2; k++)
                 {
-                    int sp = bb[i * 0x100] | (bb[i * 0x100 + 1] << 8);
-                    int hp = bb[i * 0x100 + 0x28] | (bb[i * 0x100 + 0x29] << 8);
+                    int i = k == 0 ? 1 : 3;
+                    int sp = bb[i * 0x58] | (bb[i * 0x58 + 1] << 8);
+                    int hp = bb[i * 0x58 + 0x28] | (bb[i * 0x58 + 0x29] << 8);
                     if (sp < 1 || sp > 0x19B || hp <= 0) continue;
                     int idx = -1;
                     for (int ei = 0; ei < EnemyParty.Count; ei++)
                         if (EnemyParty[ei].Code == sp) { idx = ei; break; }
                     if (idx < 0) continue;
-                    if (i == 2) EnemySlot = idx; else EnemySlotB = idx;
+                    if (k == 0) EnemySlot = idx; else EnemySlotB = idx;
                 }
             if (EnemySlotB == EnemySlot) EnemySlotB = -1;
         }
@@ -1187,7 +1188,8 @@ static class Bridge
         else if (EnemyActive < 2) Enemy2 = null;
     }
 
-    // gBattleMons: 4 records of 0x100 bytes. +0x00 species, +0x28 hp, +0x2A level, +0x2C maxhp.
+    // gBattleMons: 4 BattlePokemon records of 0x58 bytes; battler 0 player, 1 opponent,
+    // 2 player partner, 3 opponent partner. +0x00 species, +0x28 hp, +0x2A level, +0x2C maxhp.
     static bool FindBattle()
     {
         if (Party.Count == 0) return false;
@@ -1203,12 +1205,12 @@ static class Bridge
             for (int pi = 0; pi < Party.Count; pi++)
                 if (Party[pi].Code == sp0 && Party[pi].Level == lv0) { anchor = true; break; }
             if (!anchor) continue;
-            int sp2 = buf[o + 0x200] | (buf[o + 0x201] << 8);
+            int sp2 = buf[o + 0x58] | (buf[o + 0x59] << 8);
             if (sp2 < 1 || sp2 > 0x19B) continue;
-            int lv2 = buf[o + 0x22A];
+            int lv2 = buf[o + 0x82];
             if (lv2 < 1 || lv2 > 100) continue;
-            int hp2 = buf[o + 0x228] | (buf[o + 0x229] << 8);
-            int mx2 = buf[o + 0x22C] | (buf[o + 0x22D] << 8);
+            int hp2 = buf[o + 0x80] | (buf[o + 0x81] << 8);
+            int mx2 = buf[o + 0x84] | (buf[o + 0x85] << 8);
             if (mx2 < 1 || hp2 > mx2) continue;
             BattleBase = alloc + o;
             return true;
@@ -1223,20 +1225,22 @@ static class Bridge
         var b = new byte[0x400];
         if (!ReadBytes(BattleBase, b, b.Length)) { BattleBase = -1; EnemyActive = 0; return; }
         int n = 0;
-        for (int i = 2; i < 4; i++)
+        for (int k = 0; k < 2; k++)
         {
-            int sp = b[i * 0x100] | (b[i * 0x100 + 1] << 8);
-            int hp = b[i * 0x100 + 0x28] | (b[i * 0x100 + 0x29] << 8);
+            int i = k == 0 ? 1 : 3;
+            int sp = b[i * 0x58] | (b[i * 0x58 + 1] << 8);
+            int hp = b[i * 0x58 + 0x28] | (b[i * 0x58 + 0x29] << 8);
             if (sp >= 1 && sp <= 0x19B && hp > 0) n++;
         }
         EnemyActive = n;
 
         PlayerSlotA = -1; PlayerSlotB = -1;
-        for (int i = 0; i < 2; i++)
+        for (int k = 0; k < 2; k++)
         {
-            int sp = b[i * 0x100] | (b[i * 0x100 + 1] << 8);
-            int hp = b[i * 0x100 + 0x28] | (b[i * 0x100 + 0x29] << 8);
-            int lv = b[i * 0x100 + 0x2A];
+            int i = k == 0 ? 0 : 2;
+            int sp = b[i * 0x58] | (b[i * 0x58 + 1] << 8);
+            int hp = b[i * 0x58 + 0x28] | (b[i * 0x58 + 0x29] << 8);
+            int lv = b[i * 0x58 + 0x2A];
             if (sp < 1 || sp > 0x19B || hp <= 0) continue;
             int found = -1, loose = -1;
             for (int pi = 0; pi < Party.Count; pi++)
@@ -1247,7 +1251,7 @@ static class Bridge
             }
             if (found < 0) found = loose;
             if (found < 0) continue;
-            if (i == 0) PlayerSlotA = found; else PlayerSlotB = found;
+            if (k == 0) PlayerSlotA = found; else PlayerSlotB = found;
             if (PlayerSlotA == PlayerSlotB) PlayerSlotB = -1;
         }
     }
@@ -3979,10 +3983,10 @@ class Hud : Form
                 if (Bridge.ReadBytes(Bridge.BattleBase, bb, bb.Length))
                     for (int bi = 0; bi < 4; bi++)
                     {
-                        int sp = bb[bi * 256] | (bb[bi * 256 + 1] << 8);
-                        int hp = bb[bi * 256 + 0x28] | (bb[bi * 256 + 0x29] << 8);
-                        int mx = bb[bi * 256 + 0x2C] | (bb[bi * 256 + 0x2D] << 8);
-                        int lv = bb[bi * 256 + 0x2A];
+                        int sp = bb[bi * 0x58] | (bb[bi * 0x58 + 1] << 8);
+                        int hp = bb[bi * 0x58 + 0x28] | (bb[bi * 0x58 + 0x29] << 8);
+                        int mx = bb[bi * 0x58 + 0x2C] | (bb[bi * 0x58 + 0x2D] << 8);
+                        int lv = bb[bi * 0x58 + 0x2A];
                         sb.AppendLine("battler" + bi + " sp=" + sp + " hp=" + hp + "/" + mx + " lv=" + lv);
                     }
             }
