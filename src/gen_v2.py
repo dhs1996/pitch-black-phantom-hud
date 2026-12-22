@@ -469,6 +469,101 @@ static class Data
         return CatOf(current) == dir;
     }
 
+    // ---- recommendation: ability + nature ----
+    // natures listed in the guide builds (old translations normalised to the table names)
+    static readonly Dictionary<int, HashSet<string>> BuildNatures = BuildNatureTable();
+    static Dictionary<int, HashSet<string>> BuildNatureTable()
+    {
+        var d = new Dictionary<int, HashSet<string>>();
+        foreach (var kv in Builds)
+        {
+            foreach (var b in kv.Value)
+            {
+                string n = NormNature(b.Nature);
+                if (n.Length == 0) continue;
+                HashSet<string> set;
+                if (!d.TryGetValue(kv.Key, out set)) { set = new HashSet<string>(); d[kv.Key] = set; }
+                set.Add(n);
+            }
+        }
+        return d;
+    }
+    static string NormNature(string n)
+    {
+        if (n == null) return "";
+        if (n == "保守") return "内敛";
+        if (n == "开朗") return "爽朗";
+        if (n == "沉着") return "温和";
+        if (n == "大胆") return "大胆";
+        return n;
+    }
+    // abilities listed in the guide builds (old translations normalised to the hack names)
+    static readonly Dictionary<int, HashSet<string>> BuildAbils = BuildAbilTable();
+    static Dictionary<int, HashSet<string>> BuildAbilTable()
+    {
+        var d = new Dictionary<int, HashSet<string>>();
+        foreach (var kv in Builds)
+        {
+            foreach (var b in kv.Value)
+            {
+                if (b.Ability == null) continue;
+                foreach (var raw in b.Ability.Split('/'))
+                {
+                    string n = NormAbility1(raw.Trim());
+                    if (n.Length == 0) continue;
+                    HashSet<string> set;
+                    if (!d.TryGetValue(kv.Key, out set)) { set = new HashSet<string>(); d[kv.Key] = set; }
+                    set.Add(n);
+                }
+            }
+        }
+        return d;
+    }
+    static string NormAbility1(string n)
+    {
+        if (n == "浮游") return "飘浮";
+        if (n == "净体") return "恒净之躯";
+        if (n == "起沙") return "扬沙";
+        if (n == "鲨鱼皮") return "粗糙皮肤";
+        if (n == "根性") return "毅力";
+        return n;
+    }
+    public static bool IsRecommendedAbility(Mon m)
+    {
+        if (IsBestAbility(m)) return true;
+        HashSet<string> set;
+        return BuildAbils.TryGetValue(m.Code, out set) && set.Contains(AbilName(m.Code, m.AbilSlot));
+    }
+
+    // physical or special attacker of the final form
+    public static string MainDir(int code)
+    {
+        string rd = RecommendDir(code);
+        if (rd.IndexOf("物攻") >= 0 && rd.IndexOf("特攻") < 0) return "物攻";
+        if (rd.IndexOf("特攻") >= 0 && rd.IndexOf("物攻") < 0) return "特攻";
+        int fc;
+        if (!FinalC.TryGetValue(code, out fc) || fc <= 0) fc = code;
+        int[] fin;
+        if (FinalStats.TryGetValue(fc, out fin) && fin.Length >= 7) return fin[1] >= fin[2] ? "物攻" : "特攻";
+        return "物攻";
+    }
+    public static string DefaultNature(int code)
+    {
+        return MainDir(code) == "特攻" ? "内敛" : "固执";
+    }
+    public static bool IsRecommendedNature(Mon m)
+    {
+        int ni = ((m.Nature % 25) + 25) % 25;
+        string nm = Natures[ni][0];
+        if (nm == DefaultNature(m.Code)) return true;
+        HashSet<string> set;
+        return BuildNatures.TryGetValue(m.Code, out set) && set.Contains(nm);
+    }
+    public static bool IsRecommended(Mon m)
+    {
+        return IsRecommendedAbility(m) && IsRecommendedNature(m);
+    }
+
     public static int CodeOf(string name)
     {
         if (codeByName == null)
@@ -582,6 +677,18 @@ static class Data
                 System.Globalization.CultureInfo.InvariantCulture, out fb)) return fb;
         return 0.5;
     }
+
+    // fixed-damage moves: % of the target's max HP (-1 = not fixed)
+    public static double FixedDmgPct(int mid, int level, int targetMaxHp, int targetHp)
+    {
+        int mx = targetMaxHp < 1 ? 1 : targetMaxHp;
+        if (mid == 82) return 40.0 * 100.0 / mx;                 // 龙之怒: 40
+        if (mid == 69) return level * 100.0 / mx;                // 地球上投: user level
+        if (mid == 162) return (targetHp / 2.0) * 100.0 / mx;    // 愤怒门牙: half of current HP
+        return -1;
+    }
+    // one-hit KO moves
+    public static readonly HashSet<int> OhkoMoves = new HashSet<int> { 12, 32, 90 };
 
     public static string MonName(int code)
     {
@@ -2190,13 +2297,13 @@ class PartyPanel : PageBase
                     g.DrawString(abilTxt, Theme.FSmall, brDim,
                         new RectangleF(abilX, cy + 1, Math.Max(30, itemX - abilX - 8), 16), sf2);
                 }
-                if (Data.ShowAi && Data.IsBestAbility(m))
+                if (Data.ShowAi && Data.IsRecommended(m))
                 {
                     float bx = abilX + g.MeasureString(abilTxt, Theme.FSmall).Width - 1f;
                     if (bx + 44 < itemX)
                     {
                         using (var b = new SolidBrush(Theme.Good))
-                            g.DrawString("(最优)", Theme.FSmall, b, bx, cy + 1);
+                            g.DrawString("(推荐)", Theme.FSmall, b, bx, cy + 1);
                     }
                 }
                 if (Data.ShowAi)
@@ -2425,11 +2532,11 @@ class EnemyForm : Form
             float abilX2 = tx + 6;
             float starX2 = card.Right - 96;
             g.DrawString(abilTxt2, Theme.FSmall, brDim, abilX2, cy + 1);
-            if (Data.ShowAi && Data.IsBestAbility(en))
+            if (Data.ShowAi && Data.IsRecommended(en))
             {
                 float bx2 = abilX2 + g.MeasureString(abilTxt2, Theme.FSmall).Width - 1f;
                 using (var b = new SolidBrush(Theme.Good))
-                    g.DrawString("(最优)", Theme.FSmall, b, bx2, cy + 1);
+                    g.DrawString("(推荐)", Theme.FSmall, b, bx2, cy + 1);
             }
             if (Data.ShowAi)
             {
@@ -2524,18 +2631,36 @@ class EnemyForm : Form
                     if (Data.Moves.ContainsKey(mid) && cls != "变")
                     {
                         int power = int.Parse(Data.Moves[mid][1]);
-                        var atk = atkMon;
+                        double fixedPct = Data.FixedDmgPct(mid, atkMon.Level, en.MaxHp, en.Hp);
                         double eff = Data.Eff(tp, Data.TypeOf(en.Code));
-                        int A = cls == "物" ? atk.Atk : atk.Spa;
-                        int Dd = cls == "物" ? en.Def : en.Spd;
-                        if (A <= 0) A = 1; if (Dd <= 0) Dd = 1;
-                        double baseD = (((2.0 * atk.Level / 5.0 + 2.0) * power * A / Dd) / 50.0) + 2.0;
-                        double stab = 1.0;
-                        foreach (var t in Data.TypeOf(atk.Code).Split('/')) if (t == tp) stab = 1.5;
-                        double pct = baseD * stab * eff * 0.925 / Math.Max(1, en.MaxHp) * 100.0;
-                        g.DrawString(string.Format("{0:0}%~{1:0}%", pct * 0.85, pct), Theme.FSmall, brDim, card.Right - 130, cy - 1);
-                        using (var b = new SolidBrush(eff >= 2 ? Theme.Good : (eff <= 0.5 ? Theme.Bad : Theme.Dim)))
-                            g.DrawString(Bridge.MultText(eff), Theme.FSmall, b, card.Right - 52, cy - 1);
+                        if (fixedPct >= 0)
+                        {
+                            // fixed damage ignores stats, STAB and type effectiveness
+                            g.DrawString(string.Format("{0:0}%", fixedPct), Theme.FSmall, brDim, card.Right - 130, cy - 1);
+                            using (var b = new SolidBrush(Theme.Dim))
+                                g.DrawString("固定", Theme.FSmall, b, card.Right - 52, cy - 1);
+                        }
+                        else if (power <= 1)
+                        {
+                            g.DrawString(Data.OhkoMoves.Contains(mid) ? "必杀" : "变动", Theme.FSmall, brDim, card.Right - 130, cy - 1);
+                            if (!Data.OhkoMoves.Contains(mid))
+                                using (var b = new SolidBrush(eff >= 2 ? Theme.Good : (eff <= 0.5 ? Theme.Bad : Theme.Dim)))
+                                    g.DrawString(Bridge.MultText(eff), Theme.FSmall, b, card.Right - 52, cy - 1);
+                        }
+                        else
+                        {
+                            var atk = atkMon;
+                            int A = cls == "物" ? atk.Atk : atk.Spa;
+                            int Dd = cls == "物" ? en.Def : en.Spd;
+                            if (A <= 0) A = 1; if (Dd <= 0) Dd = 1;
+                            double baseD = (((2.0 * atk.Level / 5.0 + 2.0) * power * A / Dd) / 50.0) + 2.0;
+                            double stab = 1.0;
+                            foreach (var t in Data.TypeOf(atk.Code).Split('/')) if (t == tp) stab = 1.5;
+                            double pct = baseD * stab * eff * 0.925 / Math.Max(1, en.MaxHp) * 100.0;
+                            g.DrawString(string.Format("{0:0}%~{1:0}%", pct * 0.85, pct), Theme.FSmall, brDim, card.Right - 130, cy - 1);
+                            using (var b = new SolidBrush(eff >= 2 ? Theme.Good : (eff <= 0.5 ? Theme.Bad : Theme.Dim)))
+                                g.DrawString(Bridge.MultText(eff), Theme.FSmall, b, card.Right - 52, cy - 1);
+                        }
                     }
                     else g.DrawString("变化", Theme.FSmall, brDim, card.Right - 130, cy - 1);
                     cy += 17;
@@ -3042,11 +3167,11 @@ class BoxPanel : PageBase
                 string abTxt = "特性 " + Data.AbilName(m.Code, m.AbilSlot);
                 g.DrawString(abTxt, Theme.FSmall, brDim, tx, row.Y + 7);
                 tx += g.MeasureString(abTxt, Theme.FSmall).Width;
-                if (Data.IsBestAbility(m))
+                if (Data.IsRecommended(m))
                 {
                     using (var bg = new SolidBrush(Theme.Good))
-                        g.DrawString("(最优)", Theme.FSmall, bg, tx - 1, row.Y + 7);
-                    tx += g.MeasureString("(最优)", Theme.FSmall).Width - 1;
+                        g.DrawString("(推荐)", Theme.FSmall, bg, tx - 1, row.Y + 7);
+                    tx += g.MeasureString("(推荐)", Theme.FSmall).Width - 1;
                 }
                 tx += 10;
 
@@ -3371,7 +3496,7 @@ class SettingsPanel : PageBase
         }
         showEnemy.Text = "显示对手窗口"; showEnemy.ForeColor = Theme.Text; showEnemy.AutoSize = true;
         showEnemy.Location = new Point(16, 100);
-        chkAi.Text = "智能抓捕分析（星级 / 最优特性）"; chkAi.ForeColor = Theme.Text; chkAi.AutoSize = true;
+        chkAi.Text = "智能抓捕分析（星级 / 推荐）"; chkAi.ForeColor = Theme.Text; chkAi.AutoSize = true;
         chkAi.Location = new Point(16, 126);
         chkItem.Text = "显示对手携带物品"; chkItem.ForeColor = Theme.Text; chkItem.AutoSize = true;
         chkItem.Location = new Point(16, 152);
