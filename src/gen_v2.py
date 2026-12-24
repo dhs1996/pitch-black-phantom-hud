@@ -1114,7 +1114,6 @@ static class Bridge
                         if (dumpMode && DumpLog.Length < 20000)
                             DumpLog.AppendLine(string.Format("hit cand=0x{0:X} delta=0x{1:X} slots={2} code={3} lvl={4} sc={5}",
                                 cand, d, slots, t.Code, t.Level, sc));
-                        if (slots < 3) continue;
                         if (sc > bestScore) { bestScore = sc; best = cand; }
                     }
                 }
@@ -1122,9 +1121,47 @@ static class Bridge
             addr = baseAddr + size;
             if (addr > 0x7FFFFFFFFFFF) break;
         }
+        if (best < 0) best = FindEmptyPartyBase();
         if (best < 0) return false;
         PartyBase = best;
         return true;
+    }
+
+    // brand-new save before the starter: the party block is all zero, so there is no mon to anchor on.
+    // Locate the EWRAM allocation (0x48000) whose party block is empty and whose player coords are sane.
+    static long FindEmptyPartyBase()
+    {
+        var mbi = new MEMORY_BASIC_INFORMATION();
+        long addr = 0;
+        long found = -1;
+        while (VirtualQueryEx(Proc, (IntPtr)addr, out mbi, (IntPtr)Marshal.SizeOf(mbi)) != IntPtr.Zero)
+        {
+            long baseAddr = mbi.BaseAddress.ToInt64();
+            long size = mbi.RegionSize.ToInt64();
+            if (size <= 0) break;
+            bool ok = mbi.State == MEM_COMMIT && (mbi.Protect & PAGE_NOACCESS) == 0 && (mbi.Protect & PAGE_GUARD) == 0;
+            if (ok && baseAddr == mbi.AllocationBase.ToInt64() && size >= 0x40000 && size <= 0x80000)
+            {
+                var probe = new byte[600];
+                if (ReadBytes(baseAddr + OffParty, probe, probe.Length))
+                {
+                    bool empty = true;
+                    for (int i = 0; i < probe.Length; i++) if (probe[i] != 0) { empty = false; break; }
+                    if (empty)
+                    {
+                        var co = new byte[4];
+                        if (ReadBytes(baseAddr + OffParty + OffPos, co, 4))
+                        {
+                            int x = co[0] | (co[1] << 8), y = co[2] | (co[3] << 8);
+                            if (x <= 0x400 && y <= 0x400 && (x | y) != 0) found = baseAddr + OffParty;
+                        }
+                    }
+                }
+            }
+            addr = baseAddr + size;
+            if (addr > 0x7FFFFFFFFFFF) break;
+        }
+        return found;
     }
 
     static bool ProcessAlive()
@@ -1205,6 +1242,14 @@ static class Bridge
         }
         if (parsed.Count == 0)
         {
+            // valid empty party at the configured layout = new game before the starter
+            if (PartyBase >= 0 && PartyBase - AllocationBaseOf(PartyBase) == OffParty)
+            {
+                Party = parsed;
+                failCount = 0;
+                Status = "队伍为空（还没有宝可梦）";
+                return true;
+            }
             if (++failCount >= 6) { PartyBase = -1; HardReset(); }
             return false;
         }
